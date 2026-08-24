@@ -17,8 +17,23 @@ else
     exit 1
 fi
 
+# Clean up any lingering background node instances before launching
+pkill -9 -f "ros_robot_controller_node" 2>/dev/null || true
+pkill -9 -f "odom_publisher" 2>/dev/null || true
+pkill -9 -f "joystick_control" 2>/dev/null || true
+pkill -9 -f "teleop_mode_switcher" 2>/dev/null || true
+pkill -9 -f "oled_info_node" 2>/dev/null || true
+pkill -9 -f "rosbridge_websocket" 2>/dev/null || true
+pkill -9 -f "web_video_server" 2>/dev/null || true
+pkill -9 -f "ldlidar_stl_ros2_node" 2>/dev/null || true
+pkill -9 -f "aurora930_node" 2>/dev/null || true
+sleep 0.5
+
 export MACHINE_TYPE="ROSOrin_Acker"
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-0}"
 
+# Process cleanup on exit
+trap 'kill $(jobs -p) 2>/dev/null || true' EXIT SIGINT SIGTERM
+
 echo "Starting ROSOrin Ackermann Robot (Hardware, Motors, Steering, Joystick, OLED)..."
-ros2 launch bringup joystick_teleop.launch.py
+exec ros2 launch bringup joystick_teleop.launch.py

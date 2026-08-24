@@ -49,7 +49,6 @@ class TeleopModeSwitcher(Node):
 
         # Zero-latency publishers
         self.cmd_vel_pub = self.create_publisher(Twist, '/controller/cmd_vel', 1)
-        self.root_cmd_vel_pub = self.create_publisher(Twist, '/cmd_vel', 1)
         self.buzzer_pub = self.create_publisher(BuzzerState, '/ros_robot_controller/set_buzzer', 1)
         self.mode_status_pub = self.create_publisher(String, '/teleop_mode_status', 1)
 
@@ -105,7 +104,6 @@ class TeleopModeSwitcher(Node):
 
     def _publish_twist(self, msg: Twist):
         self.cmd_vel_pub.publish(msg)
-        self.root_cmd_vel_pub.publish(msg)
 
     def local_cmd_callback(self, msg: Twist):
         """Forward local joystick commands immediately when in LOCAL mode or GCS is idle."""
