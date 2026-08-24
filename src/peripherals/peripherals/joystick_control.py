@@ -42,9 +42,9 @@ class JoystickController(Node):
         self.get_logger().info(f'Joystick Controller initialized for machine: {self.machine}')
         self.servo_state_pub = self.create_publisher(SetPWMServoState, '/ros_robot_controller/pwm_servo/set_state', 1)
         self.joy_sub = self.create_subscription(Joy, '/ros_robot_controller/joy', self.joy_callback, 1)
+        self.standard_joy_sub = self.create_subscription(Joy, '/joy', self.joy_callback, 1)
         self.buzzer_pub = self.create_publisher(BuzzerState, '/ros_robot_controller/set_buzzer', 1)
         self.mecanum_pub = self.create_publisher(Twist, '/controller/cmd_vel_local', 1)
-
 
         self.last_axes = dict(zip(AXES_MAP, [0.0, ] * len(AXES_MAP)))
         self.last_buttons = dict(zip(BUTTON_MAP, [0.0, ] * len(BUTTON_MAP)))
@@ -58,21 +58,29 @@ class JoystickController(Node):
 
     def axes_callback(self, axes):
         twist = Twist()
-        if abs(axes['lx']) < self.min_value:
-            axes['lx'] = 0
-        if abs(axes['ly']) < self.min_value:
-            axes['ly'] = 0
-        if abs(axes['rx']) < self.min_value:
-            axes['rx'] = 0
-        if abs(axes['ry']) < self.min_value:
-            axes['ry'] = 0
+        lx = axes.get('lx', 0.0)
+        ly = axes.get('ly', 0.0)
+        rx = axes.get('rx', 0.0)
+        ry = axes.get('ry', 0.0)
+
+        if abs(lx) < self.min_value:
+            lx = 0.0
+        if abs(ly) < self.min_value:
+            ly = 0.0
+        if abs(rx) < self.min_value:
+            rx = 0.0
+        if abs(ry) < self.min_value:
+            ry = 0.0
+
         if 'Mecanum' in self.machine or 'Differential' in self.machine:
-            twist.linear.y = val_map(axes['lx'], -1, 1, -self.max_linear, self.max_linear) 
-            twist.linear.x = val_map(axes['ly'], -1, 1, -self.max_linear, self.max_linear)
-            twist.angular.z = val_map(axes['rx'], -1, 1, -self.max_angular, self.max_angular)
+            twist.linear.y = val_map(lx, -1, 1, -self.max_linear, self.max_linear) 
+            twist.linear.x = val_map(ly, -1, 1, -self.max_linear, self.max_linear)
+            twist.angular.z = val_map(rx, -1, 1, -self.max_angular, self.max_angular)
         elif 'Acker' in self.machine:
-            twist.linear.x = val_map(axes['ly'], -1, 1, -self.max_linear, self.max_linear)
-            steering_angle = val_map(axes['rx'], -1, 1, -math.radians(34), math.radians(34))
+            twist.linear.x = val_map(ly, -1, 1, -self.max_linear, self.max_linear)
+            # If rx is neutral, allow lx as secondary steering
+            steer_input = rx if abs(rx) > 0.05 else lx
+            steering_angle = val_map(steer_input, -1, 1, -math.radians(34), math.radians(34))
             twist.angular.z = float(steering_angle)
 
             if not self.disable_servo_control:
@@ -85,8 +93,6 @@ class JoystickController(Node):
                 self.servo_state_pub.publish(data)
 
         self.mecanum_pub.publish(twist)
-
-
 
     def select_callback(self, new_state):
         pass
@@ -137,36 +143,55 @@ class JoystickController(Node):
         pass
 
     def joy_callback(self, joy_msg):
-        axes = dict(zip(AXES_MAP, joy_msg.axes))
-        axes_changed = False
-        hat_x, hat_y = axes['hat_x'], axes['hat_y']
-        hat_xl, hat_xr = 1 if hat_x > 0.5 else 0, 1 if hat_x < -0.5 else 0
-        hat_yu, hat_yd = 1 if hat_y > 0.5 else 0, 1 if hat_y < -0.5 else 0
+        # Extract axes safely
+        axes = {}
+        for idx, name in enumerate(AXES_MAP):
+            if idx < len(joy_msg.axes):
+                axes[name] = joy_msg.axes[idx]
+            else:
+                axes[name] = 0.0
+
+        # Fallback for standard Linux 4-axis joystick layout (lx=0, ly=1, rx=3/2, ry=4/3)
+        if len(joy_msg.axes) >= 4 and abs(axes.get('rx', 0.0)) < 0.01 and len(joy_msg.axes) > 3:
+            if abs(joy_msg.axes[3]) > 0.05:
+                axes['rx'] = joy_msg.axes[3]
+            elif len(joy_msg.axes) > 2 and abs(joy_msg.axes[2]) > 0.05:
+                axes['rx'] = joy_msg.axes[2]
+
+        axes_changed = any(abs(axes.get(k, 0.0) - self.last_axes.get(k, 0.0)) > 0.02 for k in axes)
+
+        hat_x = axes.get('hat_x', 0.0)
+        hat_y = axes.get('hat_y', 0.0)
+        hat_xl, hat_xr = (1 if hat_x > 0.5 else 0), (1 if hat_x < -0.5 else 0)
+        hat_yu, hat_yd = (1 if hat_y > 0.5 else 0), (1 if hat_y < -0.5 else 0)
+
         buttons = list(joy_msg.buttons)
         buttons.extend([hat_xl, hat_xr, hat_yu, hat_yd, 0])
-        buttons = dict(zip(BUTTON_MAP, buttons))
-        for key, value in axes.items(): 
-            if self.last_axes[key] != value:
-                axes_changed = True
+        btn_dict = {}
+        for idx, name in enumerate(BUTTON_MAP):
+            if name and idx < len(buttons):
+                btn_dict[name] = buttons[idx]
+
         if axes_changed:
             try:
                 self.axes_callback(axes)
             except Exception as e:
                 self.get_logger().error(str(e))
-        for key, value in buttons.items():
-            if value != self.last_buttons[key]:
+
+        for key, value in btn_dict.items():
+            last_val = self.last_buttons.get(key, 0)
+            if value != last_val:
                 new_state = ButtonState.Pressed if value > 0 else ButtonState.Released
             else:
                 new_state = ButtonState.Holding if value > 0 else ButtonState.Normal
-            callback = "".join([key, '_callback'])
-            if new_state != ButtonState.Normal:
-                self.get_logger().info(str(new_state))
-                if  hasattr(self, callback):
-                    try:
-                        getattr(self, callback)(new_state)
-                    except Exception as e:
-                        self.get_logger().error(str(e))
-        self.last_buttons = buttons
+            callback = f"{key}_callback"
+            if new_state != ButtonState.Normal and hasattr(self, callback):
+                try:
+                    getattr(self, callback)(new_state)
+                except Exception as e:
+                    self.get_logger().error(str(e))
+
+        self.last_buttons = btn_dict
         self.last_axes = axes
 
 def main():

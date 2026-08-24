@@ -49,12 +49,16 @@ class TeleopModeSwitcher(Node):
 
         # Zero-latency publishers
         self.cmd_vel_pub = self.create_publisher(Twist, '/controller/cmd_vel', 1)
+        self.root_cmd_vel_pub = self.create_publisher(Twist, '/cmd_vel', 1)
         self.buzzer_pub = self.create_publisher(BuzzerState, '/ros_robot_controller/set_buzzer', 1)
         self.mode_status_pub = self.create_publisher(String, '/teleop_mode_status', 1)
 
         # Subscriptions
         self.local_joy_sub = self.create_subscription(
             Twist, '/controller/cmd_vel_local', self.local_cmd_callback, 1
+        )
+        self.joy_cmd_sub = self.create_subscription(
+            Twist, '/joy/cmd_vel', self.local_cmd_callback, 1
         )
         self.gcs_cmd_sub = self.create_subscription(
             Twist, '/gcs/cmd_vel', self.gcs_cmd_callback, qos_profile_sensor_data
@@ -99,16 +103,35 @@ class TeleopModeSwitcher(Node):
         self.trigger_buzzer(freq=3000 if request.data else 1500, repeat=1)
         return response
 
+    def _publish_twist(self, msg: Twist):
+        self.cmd_vel_pub.publish(msg)
+        self.root_cmd_vel_pub.publish(msg)
+
     def local_cmd_callback(self, msg: Twist):
-        """Forward local joystick commands immediately when in LOCAL mode."""
-        if self.mode == 'LOCAL':
-            self.cmd_vel_pub.publish(msg)
+        """Forward local joystick commands immediately when in LOCAL mode or GCS is idle."""
+        is_moving = abs(msg.linear.x) > 0.01 or abs(msg.linear.y) > 0.01 or abs(msg.angular.z) > 0.01
+        gcs_active = (time.time() - self.last_gcs_msg_time) < 0.5
+
+        if self.mode == 'LOCAL' or (not gcs_active and is_moving):
+            if self.mode != 'LOCAL' and is_moving:
+                self.mode = 'LOCAL'
+                self.publish_status()
+            self._publish_twist(msg)
+        elif not gcs_active and not is_moving and self.mode == 'LOCAL':
+            self._publish_twist(msg)
 
     def gcs_cmd_callback(self, msg: Twist):
-        """Forward GCS commands immediately when in GCS_REMOTE mode and update heartbeat."""
+        """Forward GCS commands immediately and auto-switch to GCS_REMOTE if active."""
         self.last_gcs_msg_time = time.time()
+        is_moving = abs(msg.linear.x) > 0.001 or abs(msg.linear.y) > 0.001 or abs(msg.angular.z) > 0.001
+        
+        if self.mode != 'GCS_REMOTE' and is_moving:
+            self.mode = 'GCS_REMOTE'
+            self.publish_status()
+            self.trigger_buzzer(freq=2800, repeat=1)
+
         if self.mode == 'GCS_REMOTE':
-            self.cmd_vel_pub.publish(msg)
+            self._publish_twist(msg)
 
     def watchdog_check(self):
         """Check GCS heartbeat timeout. Fallback to LOCAL mode and stop robot if GCS drops."""
@@ -122,7 +145,7 @@ class TeleopModeSwitcher(Node):
                 self.mode = 'LOCAL'
                 # Publish safe halt
                 stop_twist = Twist()
-                self.cmd_vel_pub.publish(stop_twist)
+                self._publish_twist(stop_twist)
                 self.publish_status()
                 self.trigger_buzzer(freq=1000, repeat=2)
 
