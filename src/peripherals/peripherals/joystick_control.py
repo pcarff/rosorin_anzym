@@ -30,16 +30,19 @@ class JoystickController(Node):
             rclpy.init()
         super().__init__(name)
 
-        self.min_value = 0.1
-        self.declare_parameter('max_linear', 0.2)
+        self.min_value = 0.08
+        self.declare_parameter('max_linear', 0.5)
         self.declare_parameter('max_angular', 2.0)
+        self.declare_parameter('max_steering_angle_deg', 48.0)
         self.declare_parameter('disable_servo_control', True)
 
         self.max_linear = self.get_parameter('max_linear').value
         self.max_angular = self.get_parameter('max_angular').value
+        self.max_steering_angle_deg = float(self.get_parameter('max_steering_angle_deg').value)
+        self.max_steering_angle = math.radians(self.max_steering_angle_deg)
         self.disable_servo_control = self.get_parameter('disable_servo_control').value
         self.machine = os.environ.get('MACHINE_TYPE', 'Ackermann')
-        self.get_logger().info(f'Joystick Controller initialized for machine: {self.machine}')
+        self.get_logger().info(f'Joystick Controller initialized for machine: {self.machine} (Max Steer: {self.max_steering_angle_deg}°)')
         self.servo_state_pub = self.create_publisher(SetPWMServoState, '/ros_robot_controller/pwm_servo/set_state', 1)
         self.joy_sub = self.create_subscription(Joy, '/ros_robot_controller/joy', self.joy_callback, 1)
         self.standard_joy_sub = self.create_subscription(Joy, '/joy', self.joy_callback, 1)
@@ -78,15 +81,16 @@ class JoystickController(Node):
             twist.angular.z = val_map(rx, -1, 1, -self.max_angular, self.max_angular)
         elif 'Acker' in self.machine:
             twist.linear.x = val_map(ly, -1, 1, -self.max_linear, self.max_linear)
-            # If rx is neutral, allow lx as secondary steering
+            # Map full stick input (-1.0 to 1.0) to full steering extent
             steer_input = rx if abs(rx) > 0.05 else lx
-            steering_angle = val_map(steer_input, -1, 1, -math.radians(34), math.radians(34))
+            steering_angle = val_map(steer_input, -1, 1, -self.max_steering_angle, self.max_steering_angle)
             twist.angular.z = float(steering_angle)
 
             if not self.disable_servo_control:
                 servo_state = PWMServoState()
                 servo_state.id = [1]
-                servo_state.position = [1500 + int(math.degrees(-steering_angle) / 180 * 2000)]
+                raw_pos = int(1500 + 2000 * math.degrees(-steering_angle) / 180)
+                servo_state.position = [max(950, min(2050, raw_pos))]
                 data = SetPWMServoState()
                 data.state = [servo_state]
                 data.duration = 0.02

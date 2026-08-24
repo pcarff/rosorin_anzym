@@ -185,18 +185,18 @@ class Controller(Node):
         self.pose_pub.publish(pose)
 
     def app_cmd_vel_callback(self, msg):
-        if msg.linear.x > 0.2:
-            msg.linear.x = 0.2
-        if msg.linear.x < -0.2:
-            msg.linear.x = -0.2
-        if msg.linear.y > 0.2:
-            msg.linear.y = 0.2
-        if msg.linear.y < -0.2:
-            msg.linear.y = -0.2
-        if msg.angular.z > 0.5:
-            msg.angular.z = 0.5
-        if msg.angular.z < -0.5:
-            msg.angular.z = -0.5
+        if msg.linear.x > 0.5:
+            msg.linear.x = 0.5
+        if msg.linear.x < -0.5:
+            msg.linear.x = -0.5
+        if msg.linear.y > 0.4:
+            msg.linear.y = 0.4
+        if msg.linear.y < -0.4:
+            msg.linear.y = -0.4
+        if msg.angular.z > 1.2:
+            msg.angular.z = 1.2
+        if msg.angular.z < -1.2:
+            msg.angular.z = -1.2
         self.cmd_vel_callback(msg)
 
     def acker_cmd_vel_callback(self, msg):
@@ -204,7 +204,8 @@ class Controller(Node):
             msg.linear.z = 1.0
             servo_state = PWMServoState()
             servo_state.id = [1]
-            servo_state.position = [1500 + int(math.degrees(-msg.angular.z)/180*2000)]
+            raw_pos = 1500 + int(math.degrees(-msg.angular.z)/180*2000)
+            servo_state.position = [max(950, min(2050, raw_pos))]
             data = SetPWMServoState()
             data.state = [servo_state]
             data.duration = 0.02

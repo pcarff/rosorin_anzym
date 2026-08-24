@@ -5,14 +5,14 @@ import math
 from ros_robot_controller_msgs.msg import MotorState, MotorsState
 
 class AckermannChassis:
-    # wheelbase = 0.213  # Distance between front and real axles (前后轴距)
-    # track_width = 0.222  # Distance between left and right axles (左右轴距)
-    # wheel_diameter = 0.101  # Wheel diameter (轮子直径)
-
-    def __init__(self, wheelbase=0.213, track_width=0.222, wheel_diameter=0.101):
+    def __init__(self, wheelbase=0.17706, track_width=0.17165, wheel_diameter=0.085, max_steering_angle_deg=48.0, min_pwm=950, max_pwm=2050):
         self.wheelbase = wheelbase
         self.track_width = track_width
         self.wheel_diameter = wheel_diameter
+        self.max_steering_angle_deg = max_steering_angle_deg
+        self.max_steering_angle = math.radians(max_steering_angle_deg)
+        self.min_pwm = min_pwm
+        self.max_pwm = max_pwm
 
     def speed_covert(self, speed):
         """
@@ -27,11 +27,12 @@ class AckermannChassis:
         data = []
         if abs(angular_speed) >= 1e-8:
             steering_angle = angular_speed
-            if steering_angle > math.radians(34):
-                steering_angle = math.radians(34)
-            elif steering_angle < math.radians(-34):
-                steering_angle = math.radians(-34)
-            servo_angle = 1500 + 2000 * math.degrees(-steering_angle) / 180
+            if steering_angle > self.max_steering_angle:
+                steering_angle = self.max_steering_angle
+            elif steering_angle < -self.max_steering_angle:
+                steering_angle = -self.max_steering_angle
+            raw_servo = 1500 + 2000 * math.degrees(-steering_angle) / 180
+            servo_angle = max(self.min_pwm, min(self.max_pwm, int(raw_servo)))
 
         if abs(linear_speed) >= 1e-8:
             vr = linear_speed + angular_speed * self.track_width / 2
