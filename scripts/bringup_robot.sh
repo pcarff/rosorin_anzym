@@ -27,6 +27,10 @@ pkill -9 -f "rosbridge_websocket" 2>/dev/null || true
 pkill -9 -f "web_video_server" 2>/dev/null || true
 pkill -9 -f "ldlidar_stl_ros2_node" 2>/dev/null || true
 pkill -9 -f "aurora930_node" 2>/dev/null || true
+pkill -9 -f "imu_bias_relay" 2>/dev/null || true
+pkill -9 -f "scan_normalizer" 2>/dev/null || true
+pkill -9 -f "robot_localization/ekf_node" 2>/dev/null || true
+pkill -9 -f "foxglove_bridge" 2>/dev/null || true
 sleep 0.5
 
 export MACHINE_TYPE="ROSOrin_Acker"

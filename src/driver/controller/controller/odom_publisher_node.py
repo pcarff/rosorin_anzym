@@ -24,7 +24,7 @@ ODOM_POSE_COVARIANCE = list(map(float,
 
 ODOM_POSE_COVARIANCE_STOP = list(map(float, 
                             [1e-9, 0, 0, 0, 0, 0, 
-                             0, 1e-3, 1e-9, 0, 0, 0,
+                             0, 1e-3, 0, 0, 0, 0,
                              0, 0, 1e6, 0, 0, 0,
                              0, 0, 0, 1e6, 0, 0,
                              0, 0, 0, 0, 1e6, 0,
@@ -40,7 +40,7 @@ ODOM_TWIST_COVARIANCE = list(map(float,
 
 ODOM_TWIST_COVARIANCE_STOP = list(map(float, 
                             [1e-9, 0, 0, 0, 0, 0, 
-                              0, 1e-3, 1e-9, 0, 0, 0,
+                              0, 1e-3, 0, 0, 0, 0,
                               0, 0, 1e6, 0, 0, 0,
                               0, 0, 0, 1e6, 0, 0,
                               0, 0, 0, 0, 1e6, 0,
@@ -79,6 +79,9 @@ class Controller(Node):
         self.linear_x = 0.0
         self.linear_y = 0.0
         self.angular_z = 0.0
+        # Body yaw rate (rad/s) used for odometry integration. For Ackermann,
+        # angular_z holds the steering angle, so this is derived from it.
+        self.odom_yaw_rate = 0.0
         self.pose_yaw = 0
         self.last_time = None
         self.current_time = None
@@ -93,16 +96,28 @@ class Controller(Node):
         self.declare_parameter('linear_correction_factor_tank', 0.52)
         self.declare_parameter('angular_correction_factor', 1.00)
         self.declare_parameter('machine_type', os.environ.get('MACHINE_TYPE', 'ROSOrin_Ackermann'))
-        
+        # When an EKF owns /odom and the odom->base TF, set publish_odom and pub_odom_tf
+        # to false; odom_raw (commanded body velocity) is always published for the EKF.
+        self.declare_parameter('publish_odom', True)
+        # Stop the motors if /controller/cmd_vel goes quiet for this long (safety).
+        self.declare_parameter('cmd_timeout_sec', 0.5)
+        self.declare_parameter('max_steering_angle_deg', 45.0)
+        # Must match joystick_control's standstill_ref_speed (steering while stopped).
+        self.declare_parameter('standstill_ref_speed', ackermann.STANDSTILL_REF_SPEED)
 
-        
         self.pub_odom_topic = self.get_parameter('pub_odom_topic').value
+        self.publish_odom = self.get_parameter('publish_odom').value
+        self.cmd_timeout = float(self.get_parameter('cmd_timeout_sec').value)
+        self.last_cmd_time = time.time()
         self.base_frame_id = self.get_parameter('base_frame_id').value
         self.odom_frame_id = self.get_parameter('odom_frame_id').value
         
         #self.machine_type = os.environ.get('MACHINE_TYPE', 'ROSOrin_Mecanum')
         self.machine_type = self.get_parameter('machine_type').value
-        self.ackermann = ackermann.AckermannChassis(wheelbase=0.17706, track_width=0.17165, wheel_diameter=0.085)  
+        self.ackermann = ackermann.AckermannChassis(
+            wheelbase=0.17706, track_width=0.17165, wheel_diameter=0.085,
+            max_steering_angle_deg=float(self.get_parameter('max_steering_angle_deg').value),
+            standstill_ref_speed=float(self.get_parameter('standstill_ref_speed').value))
         self.mecanum = mecanum.MecanumChassis(wheelbase=0.17706, track_width=0.17165, wheel_diameter=0.08)
 
 
@@ -125,7 +140,7 @@ class Controller(Node):
             self.odom.pose.covariance = ODOM_POSE_COVARIANCE
             self.odom.twist.covariance = ODOM_TWIST_COVARIANCE
             
-            self.odom_pub = self.create_publisher(Odometry, '/odom', 1)
+            self.odom_pub = self.create_publisher(Odometry, '/odom', 1) if self.publish_odom else None
             self.odom_raw_pub = self.create_publisher(Odometry, 'odom_raw', 1)
             self.dt = 1.0/50.0
 
@@ -135,9 +150,10 @@ class Controller(Node):
         self.servo_state_pub = self.create_publisher(SetPWMServoState, '/ros_robot_controller/pwm_servo/set_state', 10)
         self.pose_pub = self.create_publisher(PoseWithCovarianceStamped, '/set_pose', 1)
         self.create_subscription(Pose2D, '/set_odom', self.set_odom, 1)
+        # The teleop gateway (teleop_mode_switcher) is the only command source; it
+        # arbitrates joystick, GCS and autonomy (/cmd_vel) and owns the e-stop.
         self.create_subscription(Twist, '/controller/cmd_vel', self.cmd_vel_callback, 1)
-        self.create_subscription(Twist, '/app/cmd_vel', self.acker_cmd_vel_callback, 1)
-        self.create_subscription(Twist, '/cmd_vel', self.app_cmd_vel_callback, 1)
+        self.create_timer(0.1, self.cmd_watchdog)
         self.create_service(Trigger, 'controller/load_calibrate_param', self.load_calibrate_param)
         self.create_service(Trigger, '~/init_finish', self.get_node_state)
         self.get_logger().info('\033[1;32m%s\033[0m' % 'start')
@@ -176,47 +192,31 @@ class Controller(Node):
         self.linear_x = 0
         self.linear_y = 0
         self.angular_z = 0
-        
+        self.odom_yaw_rate = 0.0
+
         pose = PoseWithCovarianceStamped()
         pose.header.frame_id = self.odom_frame_id
-        pose.header.stamp = self.clock().now().to_msg()
+        pose.header.stamp = self.clock.now().to_msg()
         pose.pose.pose = self.odom.pose.pose
         pose.pose.covariance = ODOM_POSE_COVARIANCE
         self.pose_pub.publish(pose)
 
-    def app_cmd_vel_callback(self, msg):
-        if msg.linear.x > 0.5:
-            msg.linear.x = 0.5
-        if msg.linear.x < -0.5:
-            msg.linear.x = -0.5
-        if msg.linear.y > 0.4:
-            msg.linear.y = 0.4
-        if msg.linear.y < -0.4:
-            msg.linear.y = -0.4
-        if msg.angular.z > 1.2:
-            msg.angular.z = 1.2
-        if msg.angular.z < -1.2:
-            msg.angular.z = -1.2
-        self.cmd_vel_callback(msg)
-
-    def acker_cmd_vel_callback(self, msg):
-        if msg.linear.x == 0:
-            msg.linear.z = 1.0
-            servo_state = PWMServoState()
-            servo_state.id = [1]
-            raw_pos = 1500 + int(math.degrees(-msg.angular.z)/180*2000)
-            servo_state.position = [max(950, min(2050, raw_pos))]
-            data = SetPWMServoState()
-            data.state = [servo_state]
-            data.duration = 0.02
-            self.servo_state_pub.publish(data)
-        else:
-            if msg.angular.z != 0:
-                R = 0.17706/math.tan(msg.angular.z)
-                msg.angular.z = msg.linear.x/R
-        self.cmd_vel_callback(msg)
+    def cmd_watchdog(self):
+        """Stop the motors if the command stream has gone quiet while moving."""
+        if time.time() - self.last_cmd_time <= self.cmd_timeout:
+            return
+        if self.linear_x == 0 and self.linear_y == 0 and self.angular_z == 0:
+            return
+        self.get_logger().warn(
+            f'No /controller/cmd_vel for {self.cmd_timeout}s while moving; stopping motors')
+        self.apply_command(Twist())
 
     def cmd_vel_callback(self, msg):
+        self.last_cmd_time = time.time()
+        self.apply_command(msg)
+
+    def apply_command(self, msg):
+        """msg uses the standard convention: linear.x m/s, angular.z yaw rate rad/s."""
         if 'Acker' not in self.machine_type:
             if  'Mecanum' in self.machine_type:
                 self.linear_x = msg.linear.x
@@ -226,23 +226,26 @@ class Controller(Node):
                 self.linear_x = msg.linear.x
                 self.linear_y = 0.0
                 self.angular_z = msg.angular.z
+            self.odom_yaw_rate = self.angular_z
             speeds = self.mecanum.set_velocity(self.linear_x, self.linear_y, self.angular_z)
             self.motor_pub.publish(speeds)
         else:
             self.linear_x = msg.linear.x
             self.linear_y = 0.0
             self.angular_z = msg.angular.z
-
+            # Odometry integrates the yaw rate the chassis can actually achieve
+            # (steering is clamped; an Ackermann chassis cannot turn when stopped).
+            servo_pwm, motors, achieved_yaw_rate = self.ackermann.set_velocity(
+                self.linear_x, self.angular_z)
+            self.odom_yaw_rate = achieved_yaw_rate
+            self.motor_pub.publish(motors)
             servo_state = PWMServoState()
             servo_state.id = [1]
-            speeds = self.ackermann.set_velocity(self.linear_x, self.angular_z)
-            self.motor_pub.publish(speeds[1])
-            if speeds[0] is not None:
-                servo_state.position = [int(speeds[0])]
-                data = SetPWMServoState()
-                data.state = [servo_state]
-                data.duration = 0.02
-                self.servo_state_pub.publish(data)
+            servo_state.position = [int(servo_pwm)]
+            data = SetPWMServoState()
+            data.state = [servo_state]
+            data.duration = 0.02
+            self.servo_state_pub.publish(data)
 
     def cal_odom_fun(self):
         while True:
@@ -256,7 +259,7 @@ class Controller(Node):
             
             delta_x = self.linear_x * self.dt * math.cos(self.pose_yaw)
             delta_y = self.linear_x * self.dt * math.sin(self.pose_yaw)
-            delta_yaw = self.angular_z * self.dt
+            delta_yaw = self.odom_yaw_rate * self.dt
 
             self.x += delta_x
             self.y += delta_y
@@ -265,18 +268,19 @@ class Controller(Node):
             self.odom.pose.pose.position.x = self.linear_factor * self.x
             self.odom.pose.pose.position.y = self.linear_factor * self.y
             self.odom.pose.pose.orientation = rpy2qua(0.0, 0.0, self.pose_yaw)
-            self.odom.twist.twist.linear.x = self.linear_x
-            self.odom.twist.twist.linear.y = self.linear_y
-            self.odom.twist.twist.angular.z = self.angular_z
+            self.odom.twist.twist.linear.x = self.linear_factor * self.linear_x
+            self.odom.twist.twist.linear.y = self.linear_factor * self.linear_y
+            self.odom.twist.twist.angular.z = self.odom_yaw_rate
 
-            if self.linear_x == 0 and self.linear_y == 0 and self.angular_z == 0:
+            if self.linear_x == 0 and self.linear_y == 0 and self.odom_yaw_rate == 0:
                 self.odom.pose.covariance = ODOM_POSE_COVARIANCE_STOP
                 self.odom.twist.covariance = ODOM_TWIST_COVARIANCE_STOP
             else:
                 self.odom.pose.covariance = ODOM_POSE_COVARIANCE
                 self.odom.twist.covariance = ODOM_TWIST_COVARIANCE
 
-            self.odom_pub.publish(self.odom)
+            if self.odom_pub is not None:
+                self.odom_pub.publish(self.odom)
             self.odom_raw_pub.publish(self.odom)
 
             if self.pub_odom_tf:

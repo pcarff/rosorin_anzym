@@ -11,7 +11,6 @@ from std_srvs.srv import Trigger
 from sensor_msgs.msg import Joy
 from geometry_msgs.msg import Twist
 from ros_robot_controller_msgs.msg import BuzzerState
-from ros_robot_controller_msgs.msg import BuzzerState, SetPWMServoState, PWMServoState
 
 
 AXES_MAP = 'lx', 'ly', 'rx', 'ry', 'r2', 'l2', 'hat_x', 'hat_y'
@@ -33,17 +32,21 @@ class JoystickController(Node):
         self.min_value = 0.08
         self.declare_parameter('max_linear', 0.5)
         self.declare_parameter('max_angular', 2.0)
-        self.declare_parameter('max_steering_angle_deg', 48.0)
-        self.declare_parameter('disable_servo_control', True)
+        self.declare_parameter('max_steering_angle_deg', 45.0)
+        self.declare_parameter('wheelbase', 0.17706)
+        # Must match the drive node's standstill_ref_speed: with the robot stopped, the
+        # steering stick still turns the front wheels (yaw rate sent at zero speed).
+        self.declare_parameter('standstill_ref_speed', 0.3)
 
         self.max_linear = self.get_parameter('max_linear').value
         self.max_angular = self.get_parameter('max_angular').value
         self.max_steering_angle_deg = float(self.get_parameter('max_steering_angle_deg').value)
         self.max_steering_angle = math.radians(self.max_steering_angle_deg)
-        self.disable_servo_control = self.get_parameter('disable_servo_control').value
+        self.wheelbase = float(self.get_parameter('wheelbase').value)
+        self.standstill_ref_speed = float(self.get_parameter('standstill_ref_speed').value)
+        self.release_zeros = 0
         self.machine = os.environ.get('MACHINE_TYPE', 'Ackermann')
         self.get_logger().info(f'Joystick Controller initialized for machine: {self.machine} (Max Steer: {self.max_steering_angle_deg}°)')
-        self.servo_state_pub = self.create_publisher(SetPWMServoState, '/ros_robot_controller/pwm_servo/set_state', 1)
         self.joy_sub = self.create_subscription(Joy, '/ros_robot_controller/joy', self.joy_callback, 1)
         self.standard_joy_sub = self.create_subscription(Joy, '/joy', self.joy_callback, 1)
         self.buzzer_pub = self.create_publisher(BuzzerState, '/ros_robot_controller/set_buzzer', 1)
@@ -60,11 +63,11 @@ class JoystickController(Node):
         return response
 
     def axes_callback(self, axes):
+        """Map sticks to a standard Twist (linear.x m/s, angular.z yaw rate rad/s)."""
         twist = Twist()
         lx = axes.get('lx', 0.0)
         ly = axes.get('ly', 0.0)
         rx = axes.get('rx', 0.0)
-        ry = axes.get('ry', 0.0)
 
         if abs(lx) < self.min_value:
             lx = 0.0
@@ -72,31 +75,31 @@ class JoystickController(Node):
             ly = 0.0
         if abs(rx) < self.min_value:
             rx = 0.0
-        if abs(ry) < self.min_value:
-            ry = 0.0
 
         if 'Mecanum' in self.machine or 'Differential' in self.machine:
-            twist.linear.y = val_map(lx, -1, 1, -self.max_linear, self.max_linear) 
+            twist.linear.y = val_map(lx, -1, 1, -self.max_linear, self.max_linear)
             twist.linear.x = val_map(ly, -1, 1, -self.max_linear, self.max_linear)
             twist.angular.z = val_map(rx, -1, 1, -self.max_angular, self.max_angular)
         elif 'Acker' in self.machine:
-            twist.linear.x = val_map(ly, -1, 1, -self.max_linear, self.max_linear)
-            # Map full stick input (-1.0 to 1.0) to full steering extent
+            # Stick sets a steering angle; convert to the yaw rate that steering angle
+            # produces at the commanded speed (bicycle model). When stopped, send the yaw
+            # rate for the reference speed so the drive node can pre-position the wheels.
+            v = val_map(ly, -1, 1, -self.max_linear, self.max_linear)
             steer_input = rx if abs(rx) > 0.05 else lx
-            steering_angle = val_map(steer_input, -1, 1, -self.max_steering_angle, self.max_steering_angle)
-            twist.angular.z = float(steering_angle)
+            steer = val_map(steer_input, -1, 1, -self.max_steering_angle, self.max_steering_angle)
+            twist.linear.x = v
+            ref = v if abs(v) > 1e-6 else self.standstill_ref_speed
+            twist.angular.z = ref * math.tan(steer) / self.wheelbase
 
-            if not self.disable_servo_control:
-                servo_state = PWMServoState()
-                servo_state.id = [1]
-                raw_pos = int(1500 + 2000 * math.degrees(-steering_angle) / 180)
-                servo_state.position = [max(950, min(2050, raw_pos))]
-                data = SetPWMServoState()
-                data.state = [servo_state]
-                data.duration = 0.02
-                self.servo_state_pub.publish(data)
-
-        self.mecanum_pub.publish(twist)
+        moving = abs(twist.linear.x) > 1e-6 or abs(twist.linear.y) > 1e-6 or abs(twist.angular.z) > 1e-6
+        if moving:
+            # Publish on every joy message while deflected: the drive node stops the
+            # motors if commands go quiet for 0.5 s, so a lost controller stops the robot.
+            self.release_zeros = 3
+            self.mecanum_pub.publish(twist)
+        elif self.release_zeros > 0:
+            self.release_zeros -= 1
+            self.mecanum_pub.publish(twist)
 
     def select_callback(self, new_state):
         pass
@@ -162,8 +165,6 @@ class JoystickController(Node):
             elif len(joy_msg.axes) > 2 and abs(joy_msg.axes[2]) > 0.05:
                 axes['rx'] = joy_msg.axes[2]
 
-        axes_changed = any(abs(axes.get(k, 0.0) - self.last_axes.get(k, 0.0)) > 0.02 for k in axes)
-
         hat_x = axes.get('hat_x', 0.0)
         hat_y = axes.get('hat_y', 0.0)
         hat_xl, hat_xr = (1 if hat_x > 0.5 else 0), (1 if hat_x < -0.5 else 0)
@@ -176,11 +177,10 @@ class JoystickController(Node):
             if name and idx < len(buttons):
                 btn_dict[name] = buttons[idx]
 
-        if axes_changed:
-            try:
-                self.axes_callback(axes)
-            except Exception as e:
-                self.get_logger().error(str(e))
+        try:
+            self.axes_callback(axes)
+        except Exception as e:
+            self.get_logger().error(str(e))
 
         for key, value in btn_dict.items():
             last_val = self.last_buttons.get(key, 0)

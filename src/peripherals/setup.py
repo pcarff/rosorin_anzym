@@ -30,6 +30,8 @@ setup(
             'tf_broadcaster_imu = peripherals.tf_broadcaster_imu:main',
             'teleop_key_control = peripherals.teleop_key_control:main',
             'teleop_mode_switcher = peripherals.teleop_mode_switcher:main',
+            'scan_normalizer = peripherals.scan_normalizer:main',
+            'imu_bias_relay = peripherals.imu_bias_relay:main',
         ],
     },
 )

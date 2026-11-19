@@ -4,7 +4,7 @@ from launch import LaunchDescription
 from launch.actions import IncludeLaunchDescription, DeclareLaunchArgument
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.conditions import IfCondition
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 
 def generate_launch_description():
@@ -18,6 +18,19 @@ def generate_launch_description():
         default_value='true',
         description='Enable 2D DToF LIDAR driver'
     )
+    use_ekf_arg = DeclareLaunchArgument(
+        'use_ekf',
+        default_value='true',
+        description='EKF (wheel cmd + gyro) owns /odom and the odom TF. '
+                    'false = legacy open-loop odometry from odom_publisher'
+    )
+    enable_foxglove_arg = DeclareLaunchArgument(
+        'enable_foxglove',
+        default_value='true',
+        description='Foxglove WebSocket bridge on port 8765'
+    )
+    use_ekf = LaunchConfiguration('use_ekf')
+    legacy_odom = PythonExpression(["'", use_ekf, "' != 'true'"])
 
     # 1. Base STM32 Hardware Driver Node (communicates over serial with STM32 board)
     driver_node = Node(
@@ -35,8 +48,42 @@ def generate_launch_description():
         output='screen',
         parameters=[
             {'machine_type': 'ROSOrin_Acker',
-             'pub_odom_topic': True}
+             'pub_odom_topic': True,
+             # cmd_vel convention: linear.x m/s, angular.z yaw rate rad/s
+             'max_steering_angle_deg': 45.0,
+             'cmd_timeout_sec': 0.5,
+             'publish_odom': legacy_odom,
+             'pub_odom_tf': legacy_odom}
         ]
+    )
+
+    # 2.1 Odometry EKF (robot_localization): fuses commanded velocity (/odom_raw)
+    #     with the bias-corrected gyro (/imu); publishes /odom and odom->base_footprint.
+    imu_relay_node = Node(
+        package='peripherals',
+        executable='imu_bias_relay',
+        name='imu_bias_relay',
+        output='screen',
+        remappings=[('imu_raw', '/ros_robot_controller/imu_raw'),
+                    ('odom_raw', '/odom_raw'),
+                    ('imu', '/imu')],
+    )
+    imu_tf_node = Node(
+        package='tf2_ros',
+        executable='static_transform_publisher',
+        name='base_to_imu_tf',
+        # HiWonder URDF (acker.xacro) imu_joint
+        arguments=['--x', '0.04', '--y', '-0.015', '--z', '0.05', '--yaw', '1.57',
+                   '--frame-id', 'base_link', '--child-frame-id', 'imu_link'],
+    )
+    ekf_node = Node(
+        package='robot_localization',
+        executable='ekf_node',
+        name='ekf_filter_node',
+        output='screen',
+        parameters=[os.path.join(get_package_share_directory('bringup'), 'config', 'ekf.yaml')],
+        remappings=[('odometry/filtered', '/odom')],
+        condition=IfCondition(use_ekf),
     )
 
     # 3. Wireless Joystick Controller Node (maps wireless gamepad sticks to cmd_vel)
@@ -48,7 +95,8 @@ def generate_launch_description():
         parameters=[
             {'max_linear': 0.5,
              'max_angular': 2.0,
-             'disable_servo_control': True}
+             'max_steering_angle_deg': 45.0,
+             'wheelbase': 0.17706}
         ]
     )
 
@@ -76,7 +124,7 @@ def generate_launch_description():
         output='screen',
         parameters=[
             {'default_mode': 'LOCAL',
-             'heartbeat_timeout_sec': 3.0}
+             'heartbeat_timeout_sec': 2.0}
         ]
     )
 
@@ -125,6 +173,28 @@ def generate_launch_description():
         arguments=['0.115', '0', '0.13', '0', '0', '0', 'base_link', 'lidar_frame']
     )
 
+    # Fixed-size scans for slam_toolbox (LD19 emits 501-505 points per revolution).
+    scan_normalizer_node = Node(
+        package='peripherals',
+        executable='scan_normalizer',
+        name='scan_normalizer',
+        output='screen',
+        parameters=[{'num_bins': 500}],
+        remappings=[('scan_in', '/scan'), ('scan_out', '/scan_fixed')],
+        condition=IfCondition(LaunchConfiguration('enable_lidar'))
+    )
+
+    foxglove_node = Node(
+        package='foxglove_bridge',
+        executable='foxglove_bridge',
+        name='foxglove_bridge',
+        output='screen',
+        parameters=[{'port': 8765, 'address': '0.0.0.0',
+                     'send_buffer_limit': 10000000,
+                     'max_qos_depth': 10}],
+        condition=IfCondition(LaunchConfiguration('enable_foxglove'))
+    )
+
     base_to_footprint_tf_node = Node(
         package='tf2_ros',
         executable='static_transform_publisher',
@@ -155,8 +225,13 @@ def generate_launch_description():
     return LaunchDescription([
         enable_camera_arg,
         enable_lidar_arg,
+        use_ekf_arg,
+        enable_foxglove_arg,
         driver_node,
         motor_steering_node,
+        imu_relay_node,
+        imu_tf_node,
+        ekf_node,
         joystick_node,
         rosbridge_node,
         rosapi_node,
@@ -166,6 +241,8 @@ def generate_launch_description():
         lidar_node,
         lidar_tf_node,
         base_to_footprint_tf_node,
+        scan_normalizer_node,
+        foxglove_node,
         web_video_server_node,
         telemetry_node,
     ])
