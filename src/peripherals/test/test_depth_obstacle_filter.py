@@ -69,3 +69,20 @@ def test_stride_samples_subset():
     assert rays[0].shape == (100, 160)
     depth = np.full((400, 640), 1500, dtype=np.uint16)
     assert depth_to_points(depth, rays, 0.001).shape == (16000, 3)
+
+
+def test_isolated_speck_dropped_with_min_points():
+    speck = [opt(-0.10, 0.02, 1.0)]                                  # one sample in its voxel
+    solid = [opt(0.10 + 0.005 * i, 0.02, 1.0) for i in range(5)]     # five in one voxel
+    out = filter_points(np.array(speck + solid, dtype=np.float32), OPT_TO_BASE, CAM, *ARGS,
+                        min_points=3)
+    assert out.shape == (1, 3) and out[0, 1] < 0                     # only the solid one (right)
+
+
+def test_min_depth_drops_near_readings():
+    depth = np.zeros((400, 640), dtype=np.uint16)
+    depth[200, 320] = 180     # 0.18 m: too close
+    depth[200, 330] = 1200
+    rays = pixel_rays(640, 400, 400.0, 400.0, 320.0, 200.0, 1)
+    pts = depth_to_points(depth, rays, 0.001, min_depth=0.25)
+    assert pts.shape == (1, 3) and abs(pts[0, 2] - 1.2) < 1e-6

@@ -36,13 +36,15 @@ def quat_to_matrix(x, y, z, w):
     ], dtype=np.float32)
 
 
-def filter_points(xyz, rot, trans, min_height, max_height, min_range, max_range, voxel_size):
+def filter_points(xyz, rot, trans, min_height, max_height, min_range, max_range, voxel_size,
+                  min_points=1):
     """Transform, crop and voxel-downsample an (N, 3) float array.
 
     Pure function (numpy only) so it can be unit tested.
     `rot` (3x3) and `trans` (3,) map sensor-frame points into the target frame.
     Heights are target-frame z; ranges are horizontal distance from the target-frame origin.
-    Returns an (M, 3) float32 array, one point per occupied voxel (the voxel's first point).
+    Returns an (M, 3) float32 array, one point per voxel holding at least `min_points` points
+    (the voxel's first point); `min_points` > 1 drops isolated specks.
     """
     xyz = np.asarray(xyz, dtype=np.float32).reshape(-1, 3)
     xyz = xyz[np.isfinite(xyz).all(axis=1)]
@@ -56,8 +58,8 @@ def filter_points(xyz, rot, trans, min_height, max_height, min_range, max_range,
     if pts.shape[0] == 0 or voxel_size <= 0:
         return pts.astype(np.float32)
     keys = np.floor(pts / voxel_size).astype(np.int32)
-    _, first = np.unique(keys, axis=0, return_index=True)
-    return pts[np.sort(first)].astype(np.float32)
+    _, first, counts = np.unique(keys, axis=0, return_index=True, return_counts=True)
+    return pts[np.sort(first[counts >= min_points])].astype(np.float32)
 
 
 def pixel_rays(width, height, fx, fy, cx, cy, stride):
@@ -68,14 +70,15 @@ def pixel_rays(width, height, fx, fy, cx, cy, stride):
     return (uu - cx) / fx, (vv - cy) / fy, us.astype(np.int64), vs.astype(np.int64)
 
 
-def depth_to_points(depth, rays, scale):
+def depth_to_points(depth, rays, scale, min_depth=0.0):
     """(N, 3) optical-frame points from a depth image sampled at the ray pixels.
 
     `depth` is a 2-D integer array (0 = no return), `scale` converts its units to metres.
+    Depths below `min_depth` (m) are dropped as unreliable.
     """
     rx, ry, us, vs = rays
     z = depth[np.ix_(vs, us)].astype(np.float32) * scale
-    valid = z > 0
+    valid = (z > 0) & (z >= min_depth)
     z = z[valid]
     return np.stack([rx[valid] * z, ry[valid] * z, z], axis=1)
 
@@ -119,6 +122,10 @@ class DepthObstacleFilter(Node):
             'max_rate': 10.0,     # Hz cap; the depth image comes at ~5.4, so normally every frame
             'stride': 4,          # every 4th pixel: 160 x 100 samples
             'depth_scale': 0.001, # mono16 depth in millimetres
+            # 2026-11-21, glossy floor mat: almost no floor returns, plus single-pixel specks
+            # at ~0.18 m that the costmap could never clear (the camera never sees past them).
+            'min_depth': 0.25,    # m from the lens; nearer readings are unreliable
+            'min_points': 3,      # samples per 5 cm voxel; isolated specks are dropped
         }
         for k, v in p.items():
             self.declare_parameter(k, v)
@@ -129,6 +136,8 @@ class DepthObstacleFilter(Node):
         self.min_period = 1.0 / float(g('max_rate')) if float(g('max_rate')) > 0 else 0.0
         self.stride = max(1, int(g('stride')))
         self.scale = float(g('depth_scale'))
+        self.min_depth = float(g('min_depth'))
+        self.min_points = max(1, int(g('min_points')))
         self.rays = None
         self.rays_key = None
         self.last = None
@@ -142,8 +151,9 @@ class DepthObstacleFilter(Node):
                                             qos_profile_sensor_data)
         self.get_logger().info(
             'Depth obstacle filter: z %.2f-%.2f m, range %.2f-%.2f m, voxel %.2f m, '
-            'stride %d, %.1f Hz -> %s'
-            % (*self.args, self.stride, float(g('max_rate')), self.target))
+            'stride %d, min depth %.2f m, min %d pts/voxel, %.1f Hz -> %s'
+            % (*self.args, self.stride, self.min_depth, self.min_points, float(g('max_rate')),
+               self.target))
 
     def on_info(self, msg):
         key = (msg.width, msg.height, msg.k[0], msg.k[4], msg.k[2], msg.k[5])
@@ -186,7 +196,8 @@ class DepthObstacleFilter(Node):
             return
         dtype = '>u2' if msg.is_bigendian else '<u2'
         depth = np.frombuffer(msg.data, dtype=dtype).reshape(msg.height, msg.step // 2)
-        pts = filter_points(depth_to_points(depth, self.rays, self.scale), rot, trans, *self.args)
+        pts = filter_points(depth_to_points(depth, self.rays, self.scale, self.min_depth),
+                            rot, trans, *self.args, min_points=self.min_points)
         header = msg.header
         header.frame_id = self.target
         self.pub.publish(make_cloud(header, pts))
