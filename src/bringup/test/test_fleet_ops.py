@@ -85,3 +85,39 @@ def test_valid_name():
     assert fleet_ops.valid_name('office_2')
     assert not fleet_ops.valid_name('../etc')
     assert not fleet_ops.valid_name('')
+
+
+def test_pose_confident():
+    cov = [0.0] * 36
+    cov[0], cov[7], cov[35] = 0.04, 0.03, 0.05        # 0.2 m, 0.22 rad
+    assert fleet_ops.pose_confident(cov)
+    cov[7] = 0.25                                     # 0.5 m sideways: not sure
+    assert not fleet_ops.pose_confident(cov)
+    cov[7], cov[35] = 0.03, 0.5                       # 0.7 rad: not sure
+    assert not fleet_ops.pose_confident(cov)
+    assert not fleet_ops.pose_confident([])
+    assert not fleet_ops.pose_confident([float('nan')] * 36)
+
+
+def test_save_load_pose_roundtrip(tmp_path):
+    d = str(tmp_path)
+    assert fleet_ops.load_pose(d, 'office') is None
+    fleet_ops.save_pose(d, 'office', 1.23456, -2.5, 3.5, ts=0)
+    p = fleet_ops.load_pose(d, 'office')
+    assert (p['x'], p['y']) == (1.235, -2.5)
+    assert abs(p['yaw'] - (3.5 - 2 * math.pi)) < 1e-3   # wrapped to (-pi, pi]
+    make_map(d, 'office')
+    assert fleet_ops.list_maps(d)[0]['saved_pose']['x'] == 1.235
+    with open(fleet_ops.pose_path(d, 'office'), 'w') as f:
+        f.write('{not json')
+    assert fleet_ops.load_pose(d, 'office') is None
+    with pytest.raises(ValueError):
+        fleet_ops.save_pose(d, 'office', float('nan'), 0, 0)
+
+
+def test_parse_and_format_pose():
+    assert fleet_ops.parse_pose('1,2.5,-0.3') == (1.0, 2.5, -0.3)
+    assert fleet_ops.format_pose(1, 2, 0) == '1.000,2.000,0.000'
+    for bad in ('1,2', 'a,b,c', '1,2,nan'):
+        with pytest.raises(ValueError):
+            fleet_ops.parse_pose(bad)

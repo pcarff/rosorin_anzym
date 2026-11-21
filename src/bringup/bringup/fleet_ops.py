@@ -98,10 +98,82 @@ def list_maps(maps_dir: str) -> list:
                 'modified': _iso(os.path.getmtime(image)),
                 'extendable': os.path.isfile(base + '.posegraph') and os.path.isfile(base + '.data'),
                 'missions': load_missions(maps_dir, name),
+                'saved_pose': load_pose(maps_dir, name),
             })
         except (OSError, ValueError):
             continue
     return maps
+
+
+# ── last known pose per map (self-localisation on navigate) ─────────────
+POSE_MAX_STD_XY = 0.30    # m: save only when AMCL is this sure of the position
+POSE_MAX_STD_YAW = 0.35   # rad (~20 deg)
+
+
+def pose_path(maps_dir: str, map_name: str) -> str:
+    return os.path.join(maps_dir, map_name + '.pose.json')
+
+
+def yaw_from_quaternion(x: float, y: float, z: float, w: float) -> float:
+    return math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
+
+
+def pose_confident(covariance) -> bool:
+    """True if a 6x6 row-major pose covariance is tight enough to be worth remembering."""
+    try:
+        var_xy = max(float(covariance[0]), float(covariance[7]))
+        var_yaw = float(covariance[35])
+    except (IndexError, TypeError, ValueError):
+        return False
+    if not (math.isfinite(var_xy) and math.isfinite(var_yaw)) or var_xy < 0 or var_yaw < 0:
+        return False
+    return math.sqrt(var_xy) <= POSE_MAX_STD_XY and math.sqrt(var_yaw) <= POSE_MAX_STD_YAW
+
+
+def save_pose(maps_dir: str, map_name: str, x: float, y: float, yaw: float, ts=None) -> dict:
+    """Write <map>.pose.json atomically; returns what was written."""
+    vals = [float(v) for v in (x, y, yaw)]
+    if not all(math.isfinite(v) for v in vals):
+        raise ValueError('pose must be finite')
+    data = {'x': round(vals[0], 3), 'y': round(vals[1], 3),
+            'yaw': round(math.atan2(math.sin(vals[2]), math.cos(vals[2])), 3),
+            'saved': _iso(ts if ts is not None else datetime.datetime.now().timestamp())}
+    path = pose_path(maps_dir, map_name)
+    tmp = path + '.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(data, f)
+    os.replace(tmp, path)
+    return data
+
+
+def load_pose(maps_dir: str, map_name: str):
+    """Saved pose dict {x, y, yaw, saved} for a map, or None if missing or unreadable."""
+    try:
+        with open(pose_path(maps_dir, map_name)) as f:
+            data = json.load(f)
+        vals = [float(data[k]) for k in ('x', 'y', 'yaw')]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not all(math.isfinite(v) for v in vals):
+        return None
+    return {'x': vals[0], 'y': vals[1], 'yaw': vals[2], 'saved': str(data.get('saved', ''))}
+
+
+def parse_pose(text) -> tuple:
+    """"x,y,yaw" -> floats; raises ValueError."""
+    parts = str(text).split(',')
+    if len(parts) != 3:
+        raise ValueError('pose must be "x,y,yaw"')
+    vals = tuple(float(p) for p in parts)
+    if not all(math.isfinite(v) for v in vals):
+        raise ValueError('pose must be finite')
+    return vals
+
+
+def format_pose(x: float, y: float, yaw: float) -> str:
+    """"x,y,yaw" with a decimal point in every value (launch arguments are parsed as YAML,
+    and AMCL rejects an integer for a double parameter)."""
+    return '%.3f,%.3f,%.3f' % (x, y, yaw)
 
 
 def missions_path(maps_dir: str, map_name: str) -> str:

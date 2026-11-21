@@ -19,13 +19,18 @@ amcl:
     laser_min_range: -1.0
     laser_model_type: "likelihood_field"
     max_beams: 60
-    max_particles: 1000
+    # 3000 so "Find me" (global localisation) covers the whole map; KLD sampling drops back
+    # towards min_particles once the estimate has converged.
+    max_particles: 3000
     min_particles: 300
     odom_frame_id: "odom"
     pf_err: 0.05
     pf_z: 0.99
-    recovery_alpha_fast: 0.0
-    recovery_alpha_slow: 0.0
+    # Recovery (2026-11-21): when the scan match gets worse than its long-term average, inject
+    # random particles so a drifted/wrong estimate can re-converge (was 0: once wrong, stayed
+    # wrong). Standard AMCL values.
+    recovery_alpha_fast: 0.1
+    recovery_alpha_slow: 0.001
     resample_interval: 1
     robot_model_type: "nav2_amcl::DifferentialMotionModel"
     save_pose_rate: 0.5
@@ -39,8 +44,10 @@ amcl:
     z_rand: 0.5
     z_short: 0.05
     scan_topic: /scan_fixed
-    # The saved map's origin is where mapping started: put the robot there, facing the
-    # same way, or publish /initialpose (Foxglove "Publish pose estimate").
+    # Start pose: navigation.launch.py init_x/init_y/init_yaw override these. The map manager
+    # passes the pose it remembered for the map (<map>.pose.json); without one AMCL starts at
+    # the map origin (where mapping began). Correct with GCS "Find me" or Foxglove "Publish
+    # pose estimate".
     set_initial_pose: true
     initial_pose:
       x: 0.0

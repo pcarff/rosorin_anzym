@@ -7,7 +7,8 @@
         posegraph:=~/anzym_robot_ws/maps/office start_pose:="x,y,yaw"  # extend a saved map
 
 Needs the bringup service (EKF owns odom->base_footprint, /scan_fixed exists).
-Localisation: map_server + AMCL; AMCL starts at the map origin (where mapping began).
+Localisation: map_server + AMCL; AMCL starts at init_x/init_y/init_yaw (default: the map
+origin, where mapping began; the map manager passes the pose it remembered for the map).
 With slam:=true slam_toolbox provides map and map->odom instead (see slam_mapping.launch.py;
 start_pose is where the robot is now, e.g. from /amcl_pose before switching).
 Nav2 output: controller -> cmd_vel_nav -> velocity_smoother -> cmd_vel_smoothed ->
@@ -53,7 +54,11 @@ def generate_launch_description():
     localization = GroupAction(condition=UnlessCondition(slam), actions=[
         Node(package='nav2_map_server', executable='map_server', name='map_server',
              output='screen', parameters=[params_file, {'yaml_filename': map_yaml}]),
-        nav2('nav2_amcl', 'amcl', 'amcl'),
+        Node(package='nav2_amcl', executable='amcl', name='amcl', output='screen',
+             parameters=[params_file, {
+                 'initial_pose.x': LaunchConfiguration('init_x'),
+                 'initial_pose.y': LaunchConfiguration('init_y'),
+                 'initial_pose.yaw': LaunchConfiguration('init_yaw')}]),
         Node(package='nav2_lifecycle_manager', executable='lifecycle_manager',
              name='lifecycle_manager_localization', output='screen',
              parameters=[{'autostart': autostart, 'node_names': ['map_server', 'amcl'],
@@ -77,6 +82,13 @@ def generate_launch_description():
                               description='slam:=true only: saved pose graph to extend'),
         DeclareLaunchArgument('start_pose', default_value='0,0,0',
                               description='slam:=true with posegraph: robot pose "x,y,yaw" in that map'),
+        # Values must contain a decimal point (parsed as YAML; AMCL needs doubles).
+        DeclareLaunchArgument('init_x', default_value='0.0',
+                              description='AMCL start pose x in the map (m)'),
+        DeclareLaunchArgument('init_y', default_value='0.0',
+                              description='AMCL start pose y in the map (m)'),
+        DeclareLaunchArgument('init_yaw', default_value='0.0',
+                              description='AMCL start heading in the map (rad)'),
         DeclareLaunchArgument('autostart', default_value='true'),
         localization,
         slam_mapping,
