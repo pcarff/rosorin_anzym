@@ -23,6 +23,8 @@ pkill -9 -f "odom_publisher" 2>/dev/null || true
 pkill -9 -f "joystick_control" 2>/dev/null || true
 pkill -9 -f "teleop_mode_switcher" 2>/dev/null || true
 pkill -9 -f "oled_info_node" 2>/dev/null || true
+pkill -9 -f "map_manager" 2>/dev/null || true
+pkill -9 -f "mission_executor" 2>/dev/null || true
 pkill -9 -f "rosbridge_websocket" 2>/dev/null || true
 pkill -9 -f "web_video_server" 2>/dev/null || true
 pkill -9 -f "ldlidar_stl_ros2_node" 2>/dev/null || true

@@ -8,6 +8,7 @@ setup(
     name=package_name,
     version='0.0.0',
     packages=find_packages(exclude=['test']),
+    package_data={'bringup': ['mission_commands_default.yaml']},
     data_files=[
         ('share/ament_index/resource_index/packages',
             ['resource/' + package_name]),
@@ -26,7 +27,9 @@ setup(
     entry_points={
         'console_scripts': [
             'startup_check = bringup.startup_check:main',
-            'oled_info_node = bringup.oled_info_node:main'
+            'oled_info_node = bringup.oled_info_node:main',
+            'map_manager = bringup.map_manager:main',
+            'mission_executor = bringup.mission_executor:main',
         ],
     },
 )

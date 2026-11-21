@@ -19,6 +19,9 @@
 
 ## Key Constraints
 - Steering limits: Servo angles must strictly stay within `[-0.785, 0.785]` radians (~45 degrees). Enforced by `max_steering_angle_deg: 45.0` (odom_publisher, joystick_control).
-- Mapping: `ros2 launch bringup slam_mapping.launch.py` (sync slam_toolbox on `/scan_fixed`). Visualise with Foxglove at `ws://<robot>:8765` (foxglove_bridge, started by bringup).
+- Mapping and navigation: operate with the scripts in `~/anzym_robot_ws/scripts` (`navigate.sh [map]`, `new_map.sh`, `extend_map.sh [map] [x,y,yaw]`, `save_map.sh <name>`, `stop_navigation.sh`) or from the GCS Maps & missions tab. Guide: `docs/operations/CORVUS_MAPPING_AND_NAVIGATION.md` (repo root). Underneath: `navigation.launch.py` (map_server + AMCL, or `slam:=true [posegraph:= start_pose:=]`) and `slam_mapping.launch.py` (sync slam_toolbox on `/scan_fixed`). Visualise with Foxglove at `ws://<robot>:8765`.
+- `bringup/map_manager.py` and `bringup/mission_executor.py` (started by bringup) expose maps and waypoint missions to the GCS as JSON on std_msgs/String topics (`/map_manager/*`, `/mission/*`). Missions are stored per map in `maps/<map>.missions.json`; waypoint commands only from `~/anzym_robot_ws/config/mission_commands.yaml`. Pure logic and tests: `bringup/fleet_ops.py`, `test/test_fleet_ops.py`.
+- rclpy loggers: one call site must not log at two severities (raises ValueError and kills the node); write separate `info`/`warning` calls.
+- Nav2 for this chassis: Smac Hybrid-A* Reeds-Shepp (multi-point turns, reverse ≤ 0.2 m/s), RPP with `allow_reversing`, no Spin recovery, real rectangular footprint, turning radius 0.30 m.
 - Baud rate for STM32 baseboard is fixed at `115200` bps.
 - The `web_video_server` streams HTTP MJPEG on port `8080`.

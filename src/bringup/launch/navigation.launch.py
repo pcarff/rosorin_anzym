@@ -2,10 +2,14 @@
 
     ros2 launch bringup navigation.launch.py                      # saved map + AMCL
     ros2 launch bringup navigation.launch.py map:=/path/map.yaml
-    ros2 launch bringup navigation.launch.py slam:=true           # map while navigating
+    ros2 launch bringup navigation.launch.py slam:=true           # new map while navigating
+    ros2 launch bringup navigation.launch.py slam:=true \
+        posegraph:=~/anzym_robot_ws/maps/office start_pose:="x,y,yaw"  # extend a saved map
 
 Needs the bringup service (EKF owns odom->base_footprint, /scan_fixed exists).
 Localisation: map_server + AMCL; AMCL starts at the map origin (where mapping began).
+With slam:=true slam_toolbox provides map and map->odom instead (see slam_mapping.launch.py;
+start_pose is where the robot is now, e.g. from /amcl_pose before switching).
 Nav2 output: controller -> cmd_vel_nav -> velocity_smoother -> cmd_vel_smoothed ->
 collision_monitor -> /cmd_vel, the AUTO source of teleop_mode_switcher, so the robot
 joystick overrides and the latched e-stop blocks autonomous motion.
@@ -59,6 +63,8 @@ def generate_launch_description():
     slam_mapping = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(pkg_bringup, 'launch', 'slam_mapping.launch.py')),
+        launch_arguments={'posegraph': LaunchConfiguration('posegraph'),
+                          'start_pose': LaunchConfiguration('start_pose')}.items(),
         condition=IfCondition(slam))
 
     return LaunchDescription([
@@ -67,6 +73,10 @@ def generate_launch_description():
                               description='Saved map yaml (ignored when slam:=true)'),
         DeclareLaunchArgument('slam', default_value='false',
                               description='Run slam_toolbox instead of map_server + AMCL'),
+        DeclareLaunchArgument('posegraph', default_value='',
+                              description='slam:=true only: saved pose graph to extend'),
+        DeclareLaunchArgument('start_pose', default_value='0,0,0',
+                              description='slam:=true with posegraph: robot pose "x,y,yaw" in that map'),
         DeclareLaunchArgument('autostart', default_value='true'),
         localization,
         slam_mapping,

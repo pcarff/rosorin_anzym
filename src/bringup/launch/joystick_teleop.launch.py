@@ -136,6 +136,12 @@ def generate_launch_description():
         output='screen',
     )
 
+    # 4b. Map manager + mission executor (GCS map management and waypoint missions)
+    map_manager_node = Node(package='bringup', executable='map_manager',
+                            name='map_manager', output='screen')
+    mission_executor_node = Node(package='bringup', executable='mission_executor',
+                                 name='mission_executor', output='screen')
+
     # 5. 3D Camera Launch Integration
     try:
         peripherals_path = get_package_share_directory('peripherals')
@@ -241,6 +247,8 @@ def generate_launch_description():
         rosapi_node,
         teleop_mode_switcher_node,
         oled_node,
+        map_manager_node,
+        mission_executor_node,
         camera_launch,
         lidar_node,
         lidar_tf_node,

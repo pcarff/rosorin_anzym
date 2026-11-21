@@ -110,7 +110,7 @@ controller_server:
       regulated_linear_scaling_min_radius: 0.45
       regulated_linear_scaling_min_speed: 0.1
       use_rotate_to_heading: false # Ackermann steering cannot spin in place
-      allow_reversing: false
+      allow_reversing: true    # follow the planner's reverse segments (multi-point turns)
 
 local_costmap:
   local_costmap:
@@ -194,7 +194,10 @@ planner_server:
       allow_unknown: false
       max_iterations: 1000000
       max_planning_time: 3.0
-      motion_model_for_search: "DUBIN"   # forward only (allow_reversing is false)
+      # Reeds-Shepp: forward AND reverse segments, so tight spots are planned as
+      # multi-point turns (stop, steer the other way, back up, stop, steer, continue)
+      # instead of failing. Penalties keep reversing for when it is really needed.
+      motion_model_for_search: "REEDS_SHEPP"
       angle_quantization_bins: 72
       analytic_expansion_ratio: 3.5
       analytic_expansion_max_length: 3.0
@@ -202,8 +205,8 @@ planner_server:
       # wheel model (real steering ~32 deg -> ~0.28 m). 0.40 left no path through the
       # office's narrow gaps. Measure and refine (test plan C1.7).
       minimum_turning_radius: 0.30
-      reverse_penalty: 2.0
-      change_penalty: 0.0
+      reverse_penalty: 1.3   # reverse costs 30 % more than forward
+      change_penalty: 0.3    # small extra cost per forward/reverse switch (cusp)
       non_straight_penalty: 1.2
       cost_penalty: 2.0
       retrospective_penalty: 0.015
@@ -256,7 +259,7 @@ velocity_smoother:
     scale_velocities: False
     feedback: "OPEN_LOOP"
     max_velocity: [0.3, 0.0, 1.5]
-    min_velocity: [-0.3, 0.0, -1.5]
+    min_velocity: [-0.2, 0.0, -1.5]   # reverse slower than forward (0.2 vs 0.3 m/s)
     max_accel: [1.0, 0.0, 2.0]
     max_decel: [-1.5, 0.0, -2.5]
     odom_topic: "odom"

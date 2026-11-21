@@ -1,0 +1,19 @@
+# Commands a mission waypoint may run, chosen by name in the GCS. Edit on the robot:
+# ~/anzym_robot_ws/config/mission_commands.yaml. Types: buzzer, shell (argv list).
+commands:
+  beep:
+    type: buzzer
+    freq: 2000
+    on_time: 0.1
+    off_time: 0.1
+    repeat: 2
+  long_beep:
+    type: buzzer
+    freq: 1500
+    on_time: 0.6
+    off_time: 0.1
+    repeat: 1
+  log_arrival:
+    type: shell
+    argv: [bash, -c, "echo \"$(date -Is) arrived\" >> ~/mission_log.txt"]
+    timeout: 5
