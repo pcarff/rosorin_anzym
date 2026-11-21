@@ -125,25 +125,47 @@ local_costmap:
       height: 3
       resolution: 0.05
       # Chassis 0.276 x 0.204 m about base_link (vendor rosorin_description base_link_ack.stl), +2 cm
-      footprint: "[[0.16, 0.12], [0.16, -0.12], [-0.15, -0.12], [-0.15, 0.12]]"
+      footprint: "[[0.161, 0.125], [0.161, -0.125], [-0.155, -0.125], [-0.155, 0.125]]"  # body +0.141/-0.135 x 0.210 m (tape 2026-11-21) + 2 cm
       plugins: ["obstacle_layer", "inflation_layer"]
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 3.0
         inflation_radius: 0.35
       obstacle_layer:
-        plugin: "nav2_costmap_2d::ObstacleLayer"
+        # VoxelLayer (3D): lidar rays at 0.164 m must not clear low obstacles the depth
+        # camera marked below them. 8 x 5 cm voxels = 0-0.40 m above the floor.
+        plugin: "nav2_costmap_2d::VoxelLayer"
         enabled: True
-        observation_sources: scan
+        publish_voxel_map: False
+        origin_z: 0.0
+        z_resolution: 0.05
+        z_voxels: 8
+        max_obstacle_height: 0.40
+        mark_threshold: 0
+        unknown_threshold: 15
+        observation_sources: scan depth
         scan:
           topic: /scan_fixed
-          max_obstacle_height: 2.0
+          max_obstacle_height: 0.40
           clearing: True
           marking: True
           data_type: "LaserScan"
           raytrace_max_range: 12.0
           obstacle_max_range: 8.0
           obstacle_min_range: 0.05
+        depth:
+          # /depth_cam/obstacles: already cropped to 4-40 cm and 2.5 m, 5 cm voxels, ~5 Hz
+          # (peripherals/depth_obstacle_filter), in base_link.
+          topic: /depth_cam/obstacles
+          data_type: "PointCloud2"
+          marking: True
+          clearing: True
+          min_obstacle_height: 0.04
+          max_obstacle_height: 0.40
+          obstacle_max_range: 2.0
+          obstacle_min_range: 0.0
+          raytrace_max_range: 2.5
+          raytrace_min_range: 0.0
       always_send_full_costmap: True
 
 global_costmap:
@@ -155,7 +177,7 @@ global_costmap:
       robot_base_frame: base_link
       use_sim_time: false
       # Chassis 0.276 x 0.204 m about base_link (vendor rosorin_description base_link_ack.stl), +2 cm
-      footprint: "[[0.16, 0.12], [0.16, -0.12], [-0.15, -0.12], [-0.15, 0.12]]"
+      footprint: "[[0.161, 0.125], [0.161, -0.125], [-0.155, -0.125], [-0.155, 0.125]]"  # body +0.141/-0.135 x 0.210 m (tape 2026-11-21) + 2 cm
       resolution: 0.05
       track_unknown_space: true
       plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
@@ -163,17 +185,39 @@ global_costmap:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_subscribe_transient_local: True
       obstacle_layer:
-        plugin: "nav2_costmap_2d::ObstacleLayer"
+        # VoxelLayer (3D): lidar rays at 0.164 m must not clear low obstacles the depth
+        # camera marked below them. 8 x 5 cm voxels = 0-0.40 m above the floor.
+        plugin: "nav2_costmap_2d::VoxelLayer"
         enabled: True
-        observation_sources: scan
+        publish_voxel_map: False
+        origin_z: 0.0
+        z_resolution: 0.05
+        z_voxels: 8
+        max_obstacle_height: 0.40
+        mark_threshold: 0
+        unknown_threshold: 15
+        observation_sources: scan depth
         scan:
           topic: /scan_fixed
-          max_obstacle_height: 2.0
+          max_obstacle_height: 0.40
           clearing: True
           marking: True
           data_type: "LaserScan"
           raytrace_max_range: 12.0
           obstacle_max_range: 8.0
+        depth:
+          # /depth_cam/obstacles: already cropped to 4-40 cm and 2.5 m, 5 cm voxels, ~5 Hz
+          # (peripherals/depth_obstacle_filter), in base_link.
+          topic: /depth_cam/obstacles
+          data_type: "PointCloud2"
+          marking: True
+          clearing: True
+          min_obstacle_height: 0.04
+          max_obstacle_height: 0.40
+          obstacle_max_range: 2.0
+          obstacle_min_range: 0.0
+          raytrace_max_range: 2.5
+          raytrace_min_range: 0.0
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 3.0
@@ -204,7 +248,9 @@ planner_server:
       # Geometric limit at 45 deg is 0.18 m, but mapping showed ~1.6x less yaw than the
       # wheel model (real steering ~32 deg -> ~0.28 m). 0.40 left no path through the
       # office's narrow gaps. Measure and refine (test plan C1.7).
-      minimum_turning_radius: 0.30
+      # 2026-11-21: F1.7 multi-point turn legs too short to get the rotation -> doubled to
+      # 0.60 (user's call). If narrow gaps now fail to plan, measure C1.7 and use that value.
+      minimum_turning_radius: 0.60
       reverse_penalty: 1.3   # reverse costs 30 % more than forward
       change_penalty: 0.3    # small extra cost per forward/reverse switch (cusp)
       non_straight_penalty: 1.2
@@ -289,12 +335,20 @@ collision_monitor:
       min_points: 6
       visualize: False
       enabled: True
-    observation_sources: ["scan"]
+    observation_sources: ["scan", "depth"]
     scan:
       type: "scan"
       topic: "/scan_fixed"
       min_height: 0.15
       max_height: 2.0
+      enabled: True
+    depth:
+      # Low obstacles under the lidar plane. If this topic stops for source_timeout the
+      # collision monitor stops the robot (fail safe).
+      type: "pointcloud"
+      topic: "/depth_cam/obstacles"
+      min_height: 0.04
+      max_height: 0.40
       enabled: True
 
 docking_server:

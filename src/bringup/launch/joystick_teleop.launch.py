@@ -180,7 +180,35 @@ def generate_launch_description():
         package='tf2_ros',
         executable='static_transform_publisher',
         name='base_to_lidar_tf',
-        arguments=['0.115', '0', '0.13', '0', '0', '0', 'base_link', 'lidar_frame']
+        # Lidar centre 0.011 m ahead of base_link (HiWonder URDF; tape 2026-11-21: lidar centre
+        # to front-most point 0.13 m, M4 - was 0.115, wrong). Height 0.164 m above the floor by
+        # tape 2026-11-21 (URDF says 0.136); base_link is at floor level.
+        arguments=['0.011', '0', '0.164', '0', '0', '0', 'base_link', 'lidar_frame']
+    )
+
+    # Depth camera mount. x 0.057 m ahead: HiWonder URDF (acker.xacro). Height 0.125 m and
+    # pitch 6.5 deg nose-down (0.113 rad): floor-plane fit 2026-11-21 (floor residual 1.3 mm;
+    # URDF said 0.120 m, level). Roll measured 0.5 deg, left at 0.
+    # Legacy argument order: x y z yaw pitch roll parent child.
+    camera_tf_node = Node(
+        package='tf2_ros',
+        executable='static_transform_publisher',
+        name='base_to_camera_tf',
+        arguments=['0.057', '0', '0.125', '0', '0.113', '0', 'base_link', 'camera_link0'],
+        condition=IfCondition(LaunchConfiguration('enable_camera'))
+    )
+
+    # Small obstacle cloud for Nav2 (local/global costmap voxel layer, collision monitor):
+    # 4-40 cm above the floor, within 2.5 m, one point per 5 cm voxel, ~5 Hz (from the depth image).
+    depth_obstacle_filter_node = Node(
+        package='peripherals',
+        executable='depth_obstacle_filter',
+        name='depth_obstacle_filter',
+        output='screen',
+        remappings=[('depth_in', '/depth_cam/depth0/image_raw'),
+                    ('camera_info', '/depth_cam/depth0/camera_info'),
+                    ('cloud_out', '/depth_cam/obstacles')],
+        condition=IfCondition(LaunchConfiguration('enable_camera'))
     )
 
     # Fixed-size scans for slam_toolbox (LD19 emits 501-505 points per revolution).
@@ -250,6 +278,8 @@ def generate_launch_description():
         map_manager_node,
         mission_executor_node,
         camera_launch,
+        camera_tf_node,
+        depth_obstacle_filter_node,
         lidar_node,
         lidar_tf_node,
         base_to_footprint_tf_node,
