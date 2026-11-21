@@ -129,8 +129,11 @@ local_costmap:
       plugins: ["obstacle_layer", "inflation_layer"]
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 3.0
-        inflation_radius: 0.35
+        # 2026-11-21: 0.35 m / 3.0 nearly filled corridors and doorways with cost (planner
+        # cost_penalty 2.0 then hugged the exact middle or refused gaps). Radius stays above
+        # the footprint's circumscribed radius (0.20 m); cost now falls off twice as fast.
+        cost_scaling_factor: 6.0
+        inflation_radius: 0.30
       obstacle_layer:
         # VoxelLayer (3D): lidar rays at 0.164 m must not clear low obstacles the depth
         # camera marked below them. 8 x 5 cm voxels = 0-0.40 m above the floor.
@@ -220,8 +223,11 @@ global_costmap:
           raytrace_min_range: 0.0
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 3.0
-        inflation_radius: 0.35
+        # 2026-11-21: 0.35 m / 3.0 nearly filled corridors and doorways with cost (planner
+        # cost_penalty 2.0 then hugged the exact middle or refused gaps). Radius stays above
+        # the footprint's circumscribed radius (0.20 m); cost now falls off twice as fast.
+        cost_scaling_factor: 6.0
+        inflation_radius: 0.30
       always_send_full_costmap: True
 
 planner_server:
