@@ -154,6 +154,10 @@ def generate_launch_description():
         executable='ldlidar_stl_ros2_node',
         name='ldlidar_published',
         output='screen',
+        # The serial open can fail if a previous instance still holds the port
+        # (seen on a quick restart, 2026-11-19); retry instead of running blind.
+        respawn=True,
+        respawn_delay=3.0,
         parameters=[{
             'product_name': 'LDLiDAR_LD19',
             'port_name': '/dev/ttyCH341USB0',

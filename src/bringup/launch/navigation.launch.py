@@ -1,189 +1,91 @@
+"""Autonomous navigation for corvus (Ackermann) on top of the running bringup.
+
+    ros2 launch bringup navigation.launch.py                      # saved map + AMCL
+    ros2 launch bringup navigation.launch.py map:=/path/map.yaml
+    ros2 launch bringup navigation.launch.py slam:=true           # map while navigating
+
+Needs the bringup service (EKF owns odom->base_footprint, /scan_fixed exists).
+Localisation: map_server + AMCL; AMCL starts at the map origin (where mapping began).
+Nav2 output: controller -> cmd_vel_nav -> velocity_smoother -> cmd_vel_smoothed ->
+collision_monitor -> /cmd_vel, the AUTO source of teleop_mode_switcher, so the robot
+joystick overrides and the latched e-stop blocks autonomous motion.
+"""
 import os
+
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, GroupAction
+from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
 from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
+NAV_NODES = [
+    'controller_server',
+    'smoother_server',
+    'planner_server',
+    'behavior_server',
+    'velocity_smoother',
+    'collision_monitor',
+    'bt_navigator',
+    'waypoint_follower',
+]
+
+
 def generate_launch_description():
     pkg_bringup = get_package_share_directory('bringup')
-    pkg_nav2_bringup = get_package_share_directory('nav2_bringup')
-    pkg_slam_toolbox = get_package_share_directory('slam_toolbox')
+    default_params = os.path.join(pkg_bringup, 'config', 'nav2_params_ackermann.yaml')
+    default_map = os.path.expanduser('~/anzym_robot_ws/maps/office.yaml')
 
-    default_params_file = os.path.join(pkg_bringup, 'config', 'nav2_params_ackermann.yaml')
-    default_slam_params_file = os.path.join(pkg_bringup, 'config', 'mapper_params_online_async.yaml')
-
-    use_sim_time = LaunchConfiguration('use_sim_time')
-    autostart = LaunchConfiguration('autostart')
     params_file = LaunchConfiguration('params_file')
+    map_yaml = LaunchConfiguration('map')
     slam = LaunchConfiguration('slam')
-    map_yaml_file = LaunchConfiguration('map')
+    autostart = LaunchConfiguration('autostart')
 
-    declare_use_sim_time_cmd = DeclareLaunchArgument(
-        'use_sim_time',
-        default_value='false',
-        description='Use simulation clock if true'
-    )
+    def nav2(package, executable, name, remappings=None):
+        return Node(package=package, executable=executable, name=name, output='screen',
+                    parameters=[params_file], remappings=remappings or [])
 
-    declare_autostart_cmd = DeclareLaunchArgument(
-        'autostart',
-        default_value='true',
-        description='Automatically startup the nav2 stack'
-    )
+    localization = GroupAction(condition=UnlessCondition(slam), actions=[
+        Node(package='nav2_map_server', executable='map_server', name='map_server',
+             output='screen', parameters=[params_file, {'yaml_filename': map_yaml}]),
+        nav2('nav2_amcl', 'amcl', 'amcl'),
+        Node(package='nav2_lifecycle_manager', executable='lifecycle_manager',
+             name='lifecycle_manager_localization', output='screen',
+             parameters=[{'autostart': autostart, 'node_names': ['map_server', 'amcl'],
+                          'bond_timeout': 10.0}]),
+    ])
 
-    declare_params_file_cmd = DeclareLaunchArgument(
-        'params_file',
-        default_value=default_params_file,
-        description='Full path to the ROS2 parameters file to use for all launched nodes'
-    )
-
-    declare_slam_cmd = DeclareLaunchArgument(
-        'slam',
-        default_value='true',
-        description='Whether to run SLAM Toolbox for online map generation'
-    )
-
-    declare_map_yaml_cmd = DeclareLaunchArgument(
-        'map',
-        default_value='',
-        description='Full path to map yaml file to load (when slam is false)'
-    )
-
-    # 1. SLAM Toolbox for dynamic online mapping and map -> odom TF
-    slam_node = Node(
-        package='slam_toolbox',
-        executable='async_slam_toolbox_node',
-        name='slam_toolbox',
-        parameters=[
-            default_slam_params_file,
-            {'use_sim_time': use_sim_time, 'autostart': autostart}
-        ],
-        output='screen',
-        condition=IfCondition(slam)
-    )
-
-    # Fallback static map -> odom transform if SLAM is disabled
-    map_to_odom_static_tf = Node(
-        package='tf2_ros',
-        executable='static_transform_publisher',
-        name='map_to_odom_tf',
-        arguments=['0', '0', '0', '0', '0', '0', 'map', 'odom'],
-        condition=UnlessCondition(slam)
-    )
-
-    # 2. Nav2 Core Nodes
-    controller_server_node = Node(
-        package='nav2_controller',
-        executable='controller_server',
-        output='screen',
-        respawn=False,
-        parameters=[params_file],
-        remappings=[('cmd_vel', 'cmd_vel_nav')]
-    )
-
-    smoother_server_node = Node(
-        package='nav2_smoother',
-        executable='smoother_server',
-        name='smoother_server',
-        output='screen',
-        respawn=False,
-        parameters=[params_file]
-    )
-
-    planner_server_node = Node(
-        package='nav2_planner',
-        executable='planner_server',
-        name='planner_server',
-        output='screen',
-        respawn=False,
-        parameters=[params_file]
-    )
-
-    behavior_server_node = Node(
-        package='nav2_behaviors',
-        executable='behavior_server',
-        name='behavior_server',
-        output='screen',
-        respawn=False,
-        parameters=[params_file]
-    )
-
-    velocity_smoother_node = Node(
-        package='nav2_velocity_smoother',
-        executable='velocity_smoother',
-        name='velocity_smoother',
-        output='screen',
-        respawn=False,
-        parameters=[params_file],
-        remappings=[('cmd_vel', 'cmd_vel_nav')]
-    )
-
-    collision_monitor_node = Node(
-        package='nav2_collision_monitor',
-        executable='collision_monitor',
-        name='collision_monitor',
-        output='screen',
-        respawn=False,
-        parameters=[params_file]
-    )
-
-    bt_navigator_node = Node(
-        package='nav2_bt_navigator',
-        executable='bt_navigator',
-        name='bt_navigator',
-        output='screen',
-        respawn=False,
-        parameters=[params_file]
-    )
-
-    waypoint_follower_node = Node(
-        package='nav2_waypoint_follower',
-        executable='waypoint_follower',
-        name='waypoint_follower',
-        output='screen',
-        respawn=False,
-        parameters=[params_file]
-    )
-
-    lifecycle_manager_node = Node(
-        package='nav2_lifecycle_manager',
-        executable='lifecycle_manager',
-        name='lifecycle_manager_navigation',
-        output='screen',
-        parameters=[{
-            'autostart': autostart,
-            'node_names': [
-                'controller_server',
-                'smoother_server',
-                'planner_server',
-                'behavior_server',
-                'velocity_smoother',
-                'collision_monitor',
-                'bt_navigator',
-                'waypoint_follower'
-            ],
-            'bond_timeout': 10.0,
-            'attempt_respawn_reconnection': True
-        }]
-    )
+    slam_mapping = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            os.path.join(pkg_bringup, 'launch', 'slam_mapping.launch.py')),
+        condition=IfCondition(slam))
 
     return LaunchDescription([
-        declare_use_sim_time_cmd,
-        declare_autostart_cmd,
-        declare_params_file_cmd,
-        declare_slam_cmd,
-        declare_map_yaml_cmd,
-        map_to_odom_static_tf,
-        slam_node,
-        controller_server_node,
-        smoother_server_node,
-        planner_server_node,
-        behavior_server_node,
-        velocity_smoother_node,
-        collision_monitor_node,
-        bt_navigator_node,
-        waypoint_follower_node,
-        lifecycle_manager_node,
+        DeclareLaunchArgument('params_file', default_value=default_params),
+        DeclareLaunchArgument('map', default_value=default_map,
+                              description='Saved map yaml (ignored when slam:=true)'),
+        DeclareLaunchArgument('slam', default_value='false',
+                              description='Run slam_toolbox instead of map_server + AMCL'),
+        DeclareLaunchArgument('autostart', default_value='true'),
+        localization,
+        slam_mapping,
+        nav2('nav2_controller', 'controller_server', 'controller_server',
+             [('cmd_vel', 'cmd_vel_nav')]),
+        nav2('nav2_smoother', 'smoother_server', 'smoother_server'),
+        nav2('nav2_planner', 'planner_server', 'planner_server'),
+        nav2('nav2_behaviors', 'behavior_server', 'behavior_server'),
+        nav2('nav2_velocity_smoother', 'velocity_smoother', 'velocity_smoother',
+             [('cmd_vel', 'cmd_vel_nav')]),
+        nav2('nav2_collision_monitor', 'collision_monitor', 'collision_monitor'),
+        Node(package='nav2_bt_navigator', executable='bt_navigator', name='bt_navigator',
+             output='screen',
+             parameters=[params_file, {'default_nav_to_pose_bt_xml': os.path.join(
+                 pkg_bringup, 'behavior_trees', 'navigate_to_pose_ackermann.xml')}]),
+        nav2('nav2_waypoint_follower', 'waypoint_follower', 'waypoint_follower'),
+        Node(package='nav2_lifecycle_manager', executable='lifecycle_manager',
+             name='lifecycle_manager_navigation', output='screen',
+             parameters=[{'autostart': autostart, 'node_names': NAV_NODES,
+                          'bond_timeout': 10.0,
+                          'attempt_respawn_reconnection': True}]),
     ])
