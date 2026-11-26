@@ -1,0 +1,94 @@
+// test_telemetry.cpp.template
+// REPLACE: Update namespace and message field assertions
+
+#include <gtest/gtest.h>
+#include "your_node/telemetry_publisher.hpp" // REPLACE
+
+namespace your_node // REPLACE
+{
+
+TEST(TelemetryPublisher, DefaultValues)
+{
+  TelemetryPublisher pub;
+  auto msg = pub.createMessage();
+
+  // REPLACE: Update assertions to match your message fields
+  EXPECT_FLOAT_EQ(msg.battery_voltage, 0.0f);
+  EXPECT_FLOAT_EQ(msg.battery_current, 0.0f);
+  EXPECT_EQ(msg.battery_remaining, 0u);
+}
+
+TEST(TelemetryPublisher, BatteryRemainingClamped)
+{
+  TelemetryPublisher pub;
+  pub.updateBattery(12.0f, -1.5f, -10, 0);
+  auto msg = pub.createMessage();
+  EXPECT_EQ(msg.battery_remaining, 0u);
+
+  pub.updateBattery(12.0f, -1.5f, 150, 0);
+  msg = pub.createMessage();
+  EXPECT_EQ(msg.battery_remaining, 100u);
+}
+
+TEST(TelemetryPublisher, BatteryCurrentStored)
+{
+  TelemetryPublisher pub;
+  pub.updateBattery(14.4f, -2.5f, 50, 0);
+  auto msg = pub.createMessage();
+  EXPECT_FLOAT_EQ(msg.battery_current, -2.5f);
+}
+
+TEST(TelemetryPublisher, LinkQualityClamped)
+{
+  TelemetryPublisher pub;
+  pub.updateLinkQuality(-90, -5.0f);
+  auto msg = pub.createMessage();
+  EXPECT_FLOAT_EQ(msg.link_packet_loss, 0.0f);
+
+  pub.updateLinkQuality(-50, 150.0f);
+  msg = pub.createMessage();
+  EXPECT_FLOAT_EQ(msg.link_packet_loss, 100.0f);
+}
+
+TEST(TelemetryPublisher, SafetyFlagsSet)
+{
+  TelemetryPublisher pub;
+  pub.updateSafetyFlags(0x0F);
+  auto msg = pub.createMessage();
+  EXPECT_EQ(msg.safety_flags, 0x0Fu);
+}
+
+TEST(TelemetryPublisher, FlightModeSet)
+{
+  TelemetryPublisher pub;
+  pub.updateFlightMode(3);
+  auto msg = pub.createMessage();
+  EXPECT_EQ(msg.flight_mode, 3u);
+}
+
+TEST(TelemetryPublisher, GpsFixStored)
+{
+  TelemetryPublisher pub;
+  pub.updateGpsFix(3, 37.7749, -122.4194, 15.0f);
+  auto msg = pub.createMessage();
+  EXPECT_EQ(msg.gps_fix_type, 3u);
+  EXPECT_DOUBLE_EQ(msg.gps_latitude, 37.7749);
+  EXPECT_DOUBLE_EQ(msg.gps_longitude, -122.4194);
+}
+
+TEST(TelemetryPublisher, AllFieldsPopulated)
+{
+  TelemetryPublisher pub;
+  pub.updateBattery(14.4f, -2.5f, 75, 0x03);
+  pub.updateLinkQuality(-65, 2.5f);
+  pub.updateSafetyFlags(0x0F);
+  pub.updateFlightMode(1);
+  pub.updateGpsFix(3, 37.7749, -122.4194, 15.0f);
+
+  auto msg = pub.createMessage();
+  EXPECT_FLOAT_EQ(msg.battery_voltage, 14.4f);
+  EXPECT_FLOAT_EQ(msg.link_packet_loss, 2.5f);
+  EXPECT_EQ(msg.safety_flags, 0x0Fu);
+}
+
+} // namespace your_node

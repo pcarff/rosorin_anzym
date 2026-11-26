@@ -1,0 +1,130 @@
+// node_main.cpp.template
+// REPLACE: Update namespace, includes, and topic names
+
+#include <memory>
+
+#include "rclcpp/rclcpp.hpp"
+#include "rclcpp_lifecycle/lifecycle_node.hpp"
+#include "rclcpp_lifecycle/lifecycle_publisher.hpp"
+
+#include "your_node/telemetry_publisher.hpp" // REPLACE
+#include "your_node/failsafe_manager.hpp"    // REPLACE
+
+namespace your_node // REPLACE
+{
+
+class TelemetryNode : public rclcpp_lifecycle::LifecycleNode
+{
+public:
+  explicit TelemetryNode(const rclcpp::NodeOptions& options = rclcpp::NodeOptions())
+    : LifecycleNode("telemetry_node", options)
+    , m_telemetry()
+    , m_failsafe(std::shared_ptr<rclcpp_lifecycle::LifecycleNode>(this, [](rclcpp_lifecycle::LifecycleNode*){}))
+  {
+    // REPLACE: Declare parameters
+    declare_parameter<double>("publish_rate", 1.0);
+    declare_parameter<std::string>("topic_name", "/telemetry_status");
+
+    double rate = get_parameter("publish_rate").as_double();
+    std::string topic = get_parameter("topic_name").as_string();
+
+    m_period = std::chrono::milliseconds(static_cast<int>(1000.0 / rate));
+    m_topicName = topic;
+
+    RCLCPP_INFO(get_logger(), "TelemetryNode initialized (rate=%.1f Hz)", rate);
+  }
+
+  // REPLACE: Configure callback for lifecycle
+  CallbackReturn on_configure(const rclcpp_lifecycle::State& /*state*/) override
+  {
+    // REPLACE: Update message type and topic name
+    using MsgType = gcs_interfaces::msg::VehicleBaselineStatus;
+
+    m_publisher = create_publisher<MsgType>(
+        m_topicName, rclcpp::QoS(rclcpp::KeepLast(10)));
+
+    m_timer = create_wall_timer(
+        m_period,
+        [this]() {
+          auto msg = m_telemetry.createMessage();
+          m_publisher->publish(std::move(msg));
+        });
+
+    RCLCPP_INFO(get_logger(), "Node configured");
+    return CallbackReturn::SUCCESS;
+  }
+
+  CallbackReturn on_activate(const rclcpp_lifecycle::State& /*state*/) override
+  {
+    m_publisher->on_activate();
+    RCLCPP_INFO(get_logger(), "Node activated");
+    return CallbackReturn::SUCCESS;
+  }
+
+  CallbackReturn on_deactivate(const rclcpp_lifecycle::State& /*state*/) override
+  {
+    m_publisher->on_deactivate();
+    RCLCPP_INFO(get_logger(), "Node deactivated");
+    return CallbackReturn::SUCCESS;
+  }
+
+  CallbackReturn on_cleanup(const rclcpp_lifecycle::State& /*state*/) override
+  {
+    m_publisher.reset();
+    m_timer.reset();
+    RCLCPP_INFO(get_logger(), "Node cleaned up");
+    return CallbackReturn::SUCCESS;
+  }
+
+  CallbackReturn on_error(const rclcpp_lifecycle::State& /*state*/) override
+  {
+    RCLCPP_ERROR(get_logger(), "Node entered error state");
+    return CallbackReturn::FAILURE;
+  }
+
+  CallbackReturn on_shutdown(const rclcpp_lifecycle::State& /*state*/) override
+  {
+    RCLCPP_INFO(get_logger(), "Node shutting down");
+    return CallbackReturn::SUCCESS;
+  }
+
+private:
+  TelemetryPublisher m_telemetry;
+  FailsafeManager m_failsafe;
+
+  std::shared_ptr<rclcpp_lifecycle::LifecyclePublisherBase> m_publisher;
+  rclcpp::TimerBase::SharedPtr m_timer;
+
+  std::chrono::milliseconds m_period;
+  std::string m_topicName;
+};
+
+} // namespace your_node
+
+int main(int argc, char** argv)
+{
+  rclcpp::init(argc, argv);
+
+  auto node = std::make_shared<your_node::TelemetryNode>(); // REPLACE namespace
+
+  // Use the transition graph API for ROS 2 Humble
+  auto graph = node->get_transition_graph();
+  for (auto& config : graph) {
+    if (config.start_state().label() == "unconfigured" &&
+        config.target_state().label() == "configured") {
+      node->trigger_transition(config);
+      break;
+    }
+  }
+  for (auto& activate : graph) {
+    if (activate.start_state().label() == "configured" &&
+        activate.target_state().label() == "active") {
+      node->trigger_transition(activate);
+      break;
+    }
+  }
+
+  rclcpp::spin(node);
+  rclcpp::shutdown();
+  return 0;
+}

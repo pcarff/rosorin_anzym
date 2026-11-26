@@ -1,0 +1,32 @@
+# test_launch.py.template
+# REPLACE: Update package name and node name
+
+import launch_testing
+import pytest
+
+
+@pytest.mark.launch_test
+def generate_test_description():
+    """Generate launch description for testing."""
+    # REPLACE: Update package and node names
+    from launch import LaunchDescription
+    from launch.actions import ExecuteProcess
+
+    return LaunchDescription([
+        ExecuteProcess(
+            cmd=['ros2', 'run', 'your_node', 'your_node_exe'],  # REPLACE
+            name='test_node',
+            output='screen',
+        ),
+    ], pytest={'launch': True})
+
+
+class TestNodeLaunch:
+    """Test that the node launches without errors."""
+
+    def test_node_running(self, proc_output):
+        """Verify node started successfully."""
+        proc_output.assertWaitFor(
+            'Node configured',
+            timeout=10,
+        )

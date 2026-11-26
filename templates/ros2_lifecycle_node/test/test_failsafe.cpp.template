@@ -1,0 +1,139 @@
+// test_failsafe.cpp.template
+// REPLACE: Update namespace and condition logic
+
+#include <gtest/gtest.h>
+#include <memory>
+
+#include "rclcpp_lifecycle/lifecycle_node.hpp"
+#include "your_node/failsafe_manager.hpp" // REPLACE
+
+namespace your_node // REPLACE
+{
+
+class FailsafeTest : public ::testing::Test
+{
+protected:
+  void SetUp() override
+  {
+    if (!rclcpp::ok()) {
+      rclcpp::init(0, nullptr);
+      m_initialized = true;
+    }
+
+    auto node = std::make_shared<rclcpp_lifecycle::LifecycleNode>("test_node");
+    FailsafeManager::Config config;
+    config.batteryWarningThreshold = 20.0f;
+    config.batteryEmergencyThreshold = 10.0f;
+
+    m_failsafe = std::make_unique<FailsafeManager>(node, config);
+  }
+
+  void TearDown() override
+  {
+    m_failsafe.reset();
+    if (m_initialized) {
+      rclcpp::shutdown();
+    }
+  }
+
+  std::unique_ptr<FailsafeManager> m_failsafe;
+  bool m_initialized = false;
+};
+
+TEST_F(FailsafeTest, InitialStateIsNormal)
+{
+  EXPECT_EQ(m_failsafe->getCurrentState(), FailsafeState::NORMAL);
+}
+
+TEST_F(FailsafeTest, BatteryLowTriggersWarning)
+{
+  m_failsafe->setBatteryRemaining(15.0f);
+  EXPECT_EQ(m_failsafe->getCurrentState(), FailsafeState::WARNING);
+}
+
+TEST_F(FailsafeTest, BatteryCriticalTriggersEmergency)
+{
+  m_failsafe->setBatteryRemaining(5.0f);
+  EXPECT_EQ(m_failsafe->getCurrentState(), FailsafeState::EMERGENCY);
+}
+
+TEST_F(FailsafeTest, LinkTimeoutTriggersHazard)
+{
+  m_failsafe->setLinkTimeout(true);
+  EXPECT_EQ(m_failsafe->getCurrentState(), FailsafeState::HAZARD);
+}
+
+TEST_F(FailsafeTest, GpsLostTriggersWarning)
+{
+  m_failsafe->setGpsLost(true);
+  EXPECT_EQ(m_failsafe->getCurrentState(), FailsafeState::WARNING);
+}
+
+TEST_F(FailsafeTest, ImuAnomalyTriggersWarning)
+{
+  m_failsafe->setImuAnomaly(true);
+  EXPECT_EQ(m_failsafe->getCurrentState(), FailsafeState::WARNING);
+}
+
+TEST_F(FailsafeTest, GeofenceBreachTriggersHazard)
+{
+  m_failsafe->setGeofenceBreach(true);
+  EXPECT_EQ(m_failsafe->getCurrentState(), FailsafeState::HAZARD);
+}
+
+TEST_F(FailsafeTest, MotorFaultTriggersHazard)
+{
+  m_failsafe->setMotorFault(true);
+  EXPECT_EQ(m_failsafe->getCurrentState(), FailsafeState::HAZARD);
+}
+
+TEST_F(FailsafeTest, ResetReturnsToNormal)
+{
+  m_failsafe->setBatteryRemaining(5.0f);
+  EXPECT_EQ(m_failsafe->getCurrentState(), FailsafeState::EMERGENCY);
+
+  m_failsafe->reset();
+  EXPECT_EQ(m_failsafe->getCurrentState(), FailsafeState::NORMAL);
+}
+
+TEST_F(FailsafeTest, TransitionHistoryRecorded)
+{
+  m_failsafe->setBatteryRemaining(15.0f);
+  auto history = m_failsafe->getTransitionHistory();
+  EXPECT_GT(history.size(), 0u);
+}
+
+TEST_F(FailsafeTest, EmergencyOverridesHazard)
+{
+  m_failsafe->setLinkTimeout(true);
+  EXPECT_EQ(m_failsafe->getCurrentState(), FailsafeState::HAZARD);
+
+  m_failsafe->setBatteryRemaining(5.0f);
+  EXPECT_EQ(m_failsafe->getCurrentState(), FailsafeState::EMERGENCY);
+}
+
+TEST_F(FailsafeTest, HazardOverridesWarning)
+{
+  m_failsafe->setGpsLost(true);
+  EXPECT_EQ(m_failsafe->getCurrentState(), FailsafeState::WARNING);
+
+  m_failsafe->setLinkTimeout(true);
+  EXPECT_EQ(m_failsafe->getCurrentState(), FailsafeState::HAZARD);
+}
+
+TEST_F(FailsafeTest, SafetyFlagsAccumulate)
+{
+  m_failsafe->setGpsLost(true);
+  m_failsafe->setImuAnomaly(true);
+  auto flags = m_failsafe->getSafetyFlags();
+  EXPECT_NE(flags, 0u);
+}
+
+TEST_F(FailsafeTest, ThresholdsConfigurable)
+{
+  m_failsafe->setBatteryThresholds(30.0f, 15.0f);
+  m_failsafe->setBatteryRemaining(25.0f);
+  EXPECT_EQ(m_failsafe->getCurrentState(), FailsafeState::WARNING);
+}
+
+} // namespace your_node

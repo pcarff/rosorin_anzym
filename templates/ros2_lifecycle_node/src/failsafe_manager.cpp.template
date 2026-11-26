@@ -1,0 +1,135 @@
+// failsafe_manager.cpp.template
+// REPLACE: Update namespace and condition logic
+
+#include "your_node/failsafe_manager.hpp" // REPLACE
+
+namespace your_node // REPLACE
+{
+
+FailsafeManager::FailsafeManager(LifecycleNodePtr node, const Config& config)
+  : m_node(std::move(node))
+  , m_config(config)
+{
+}
+
+void FailsafeManager::setBatteryRemaining(float percent)
+{
+  m_batteryRemaining = percent;
+  updateState();
+}
+
+void FailsafeManager::setLinkTimeout(bool timed_out)
+{
+  m_linkTimeout = timed_out;
+  updateState();
+}
+
+void FailsafeManager::setGpsLost(bool lost)
+{
+  m_gpsLost = lost;
+  updateState();
+}
+
+void FailsafeManager::setImuAnomaly(bool anomaly)
+{
+  m_imuAnomaly = anomaly;
+  updateState();
+}
+
+void FailsafeManager::setGeofenceBreach(bool breached)
+{
+  m_geofenceBreach = breached;
+  updateState();
+}
+
+void FailsafeManager::setMotorFault(bool fault)
+{
+  m_motorFault = fault;
+  updateState();
+}
+
+FailsafeState FailsafeManager::getCurrentState() const
+{
+  return m_currentState;
+}
+
+std::vector<std::string> FailsafeManager::getTransitionHistory() const
+{
+  return m_transitionHistory;
+}
+
+uint8_t FailsafeManager::getSafetyFlags() const
+{
+  return m_safetyFlags;
+}
+
+void FailsafeManager::reset()
+{
+  m_linkTimeout = false;
+  m_gpsLost = false;
+  m_imuAnomaly = false;
+  m_geofenceBreach = false;
+  m_motorFault = false;
+  m_batteryRemaining = 100.0f;
+  updateState();
+}
+
+void FailsafeManager::setBatteryThresholds(float warning, float emergency)
+{
+  m_config.batteryWarningThreshold = warning;
+  m_config.batteryEmergencyThreshold = emergency;
+  updateState();
+}
+
+void FailsafeManager::updateState()
+{
+  FailsafeState new_state = FailsafeState::NORMAL;
+  uint8_t flags = 0;
+
+  // Check EMERGENCY conditions (highest priority)
+  if (m_batteryRemaining <= m_config.batteryEmergencyThreshold) {
+    new_state = FailsafeState::EMERGENCY;
+    flags |= 0x01; // REPLACE: Define your flag bits
+  }
+
+  // Check HAZARD conditions
+  else if (m_linkTimeout || m_geofenceBreach || m_motorFault) {
+    new_state = FailsafeState::HAZARD;
+    if (m_linkTimeout) flags |= 0x02;
+    if (m_geofenceBreach) flags |= 0x04;
+    if (m_motorFault) flags |= 0x08;
+  }
+
+  // Check WARNING conditions
+  else if (m_batteryRemaining <= m_config.batteryWarningThreshold ||
+           m_gpsLost || m_imuAnomaly) {
+    new_state = FailsafeState::WARNING;
+    if (m_batteryRemaining <= m_config.batteryWarningThreshold) flags |= 0x10;
+    if (m_gpsLost) flags |= 0x20;
+    if (m_imuAnomaly) flags |= 0x40;
+  }
+
+  // Log state transition
+  if (new_state != m_currentState) {
+    std::string state_name = "UNKNOWN";
+    switch (new_state) {
+      case FailsafeState::NORMAL:    state_name = "NORMAL"; break;
+      case FailsafeState::WARNING:   state_name = "WARNING"; break;
+      case FailsafeState::HAZARD:    state_name = "HAZARD"; break;
+      case FailsafeState::EMERGENCY: state_name = "EMERGENCY"; break;
+    }
+
+    auto timestamp = m_node->now();
+    std::string transition =
+        "[" + std::to_string(timestamp.nanoseconds() / 1e9) + "] " +
+        "State -> " + state_name;
+    m_transitionHistory.push_back(transition);
+
+    RCLCPP_INFO(m_node->get_logger(), "Failsafe: %s", transition.c_str());
+    m_currentState = new_state;
+  }
+
+  m_safetyFlags = flags;
+}
+
+} // namespace your_node

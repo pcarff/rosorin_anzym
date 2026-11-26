@@ -1,0 +1,92 @@
+// failsafe_manager.hpp.template
+// REPLACE: Update namespace and condition types
+
+#pragma once
+
+#include <string>
+#include <vector>
+#include <memory>
+
+#include "rclcpp/rclcpp.hpp"
+#include "rclcpp_lifecycle/lifecycle_node.hpp"
+// REPLACE: Update with your message type
+#include "gcs_interfaces/msg/vehicle_baseline_status.hpp"
+
+namespace your_node // REPLACE
+{
+
+/**
+ * @brief Failsafe states in order of severity.
+ */
+enum class FailsafeState
+{
+  NORMAL = 0,
+  WARNING = 1,
+  HAZARD = 2,
+  EMERGENCY = 3
+};
+
+/**
+ * @brief FailsafeManager - Monitors conditions and escalates state.
+ *
+ * Uses a priority-based state machine where higher priority conditions
+ * override lower ones. State transitions are logged with timestamps.
+ */
+class FailsafeManager
+{
+public:
+  using LifecycleNodePtr = std::shared_ptr<rclcpp_lifecycle::LifecycleNode>;
+
+  // REPLACE: Update thresholds for your application
+  struct Config
+  {
+    float batteryWarningThreshold   = 20.0f;  // percent
+    float batteryEmergencyThreshold = 10.0f;  // percent
+    double linkTimeoutSeconds       = 5.0;    // seconds
+    int   rssiWarningThreshold      = -70;    // dBm
+  };
+
+  explicit FailsafeManager(LifecycleNodePtr node, const Config& config = Config{});
+  ~FailsafeManager() = default;
+
+  // ── Condition setters ────────────────────────────────────────────
+  void setBatteryRemaining(float percent);
+  void setLinkTimeout(bool timed_out);
+  void setGpsLost(bool lost);
+  void setImuAnomaly(bool anomaly);
+  void setGeofenceBreach(bool breached);
+  void setMotorFault(bool fault);
+  // REPLACE: Add your own condition setters
+
+  // ── State query ──────────────────────────────────────────────────
+  FailsafeState getCurrentState() const;
+  std::vector<std::string> getTransitionHistory() const;
+  uint8_t getSafetyFlags() const;
+
+  // ── Reset ────────────────────────────────────────────────────────
+  void reset();
+
+  // ── Config updates ───────────────────────────────────────────────
+  void setBatteryThresholds(float warning, float emergency);
+
+private:
+  void updateState();
+
+  LifecycleNodePtr m_node;
+  Config m_config;
+
+  FailsafeState m_currentState = FailsafeState::NORMAL;
+
+  // REPLACE: Update condition flags for your needs
+  float   m_batteryRemaining = 100.0f;
+  bool    m_linkTimeout      = false;
+  bool    m_gpsLost          = false;
+  bool    m_imuAnomaly       = false;
+  bool    m_geofenceBreach   = false;
+  bool    m_motorFault       = false;
+
+  std::vector<std::string> m_transitionHistory;
+  uint8_t m_safetyFlags = 0;
+};
+
+} // namespace your_node

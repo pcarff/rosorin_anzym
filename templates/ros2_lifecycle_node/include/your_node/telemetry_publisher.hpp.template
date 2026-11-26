@@ -1,0 +1,64 @@
+// telemetry_publisher.hpp.template
+// REPLACE: Rename to telemetry_publisher.hpp and update namespace/includes
+
+#pragma once
+
+#include <memory>
+#include <string>
+#include <chrono>
+
+#include "rclcpp/rclcpp.hpp"
+#include "rclcpp_lifecycle/lifecycle_publisher.hpp"
+// REPLACE: Update with your message type
+#include "gcs_interfaces/msg/vehicle_baseline_status.hpp"
+
+namespace your_node // REPLACE: your namespace
+{
+
+/**
+ * @brief TelemetryPublisher - Populates telemetry messages from sensor data.
+ *
+ * This class is NOT a ROS node. It is a pure data assembler that creates
+ * and populates message objects. The lifecycle node owns the publisher
+ * and calls this class on a timer callback.
+ */
+class TelemetryPublisher
+{
+public:
+  // REPLACE: Update types to match your message
+  using MsgType = gcs_interfaces::msg::VehicleBaselineStatus;
+
+  TelemetryPublisher();
+  ~TelemetryPublisher() = default;
+
+  // ── Data update methods ──────────────────────────────────────────
+  void updateBattery(float voltage, float current, int remaining_percent,
+                     uint8_t health_flags);
+  void updateLinkQuality(int rssi, float packet_loss);
+  void updateSafetyFlags(uint8_t flags);
+  void updateFlightMode(uint8_t mode);
+  void updateGpsFix(uint8_t fix_type, double lat, double lon, float alt);
+
+  // ── Message creation ─────────────────────────────────────────────
+  MsgType createMessage() const;
+
+private:
+  // REPLACE: Update member variables to match your telemetry needs
+  float   m_batteryVoltage   = 0.0f;
+  float   m_batteryCurrent   = 0.0f;
+  int     m_batteryRemaining = 0;
+  uint8_t m_batteryHealth    = 0;
+
+  int     m_rssi       = 0;
+  float   m_packetLoss = 0.0f;
+
+  uint8_t m_safetyFlags = 0;
+  uint8_t m_flightMode  = 0;
+
+  uint8_t m_gpsFixType = 0;
+  double  m_latitude   = 0.0;
+  double  m_longitude  = 0.0;
+  float   m_altitude   = 0.0f;
+};
+
+} // namespace your_node
